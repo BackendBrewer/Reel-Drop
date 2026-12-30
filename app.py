@@ -1,0 +1,523 @@
+import json, os, secrets, shutil, subprocess, sys, tempfile, threading, time, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, quote, parse_qs, urljoin
+import discovery
+import base64
+import re
+from ipaddress import ip_address
+import socket
+from hashlib import sha256
+
+ROOT = Path(__file__).resolve().parent
+PORT = 8917
+HOST = f"127.0.0.1:{PORT}"
+URL = "http://" + HOST
+slots = threading.BoundedSemaphore(2)
+files = {}
+lock = threading.Lock()
+# Store display fields only, never media links or the original URL.
+recent_details = {}
+
+def details_key(data):
+    return sha256(data['url'].encode()).digest(), data['quality']
+
+def remember_details(key, info):
+    with lock:
+        recent_details.pop(key, None)
+        if len(recent_details) >= 20:
+            recent_details.pop(next(iter(recent_details)))
+        recent_details[key] = (time.monotonic() + 600, info)
+
+def cached_details(key):
+    with lock:
+        entry = recent_details.get(key)
+        if entry and entry[0] > time.monotonic():
+            return entry[1]
+        recent_details.pop(key, None)
+
+def validate(url):
+    if not isinstance(url,str) or len(url)>8192 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',url):
+        raise ValueError('Paste one public video link.')
+    url=url.strip()
+    if len(url)>1 and (url[0],url[-1]) in (('"','"'),("'","'"),('\u201c','\u201d')):
+        url=url[1:-1].strip()
+    markdown=re.fullmatch(r'\[([^\]\n]*)\]\((https?://[^\s]+)\)',url,re.I)
+    if markdown:
+        caption, target=markdown.groups()
+        if re.search(r'https?://',caption,re.I) and caption!=target:
+            raise ValueError('The displayed link differs from its destination. Paste the URL directly.')
+        url=target
+    if not url:
+        raise ValueError('Video URL is required.')
+    if re.match(r'https?://',url,re.I) and re.search(r'\s+[^?]*\.(mp4|webm|mov|mkv|m3u8)(?:[?#]|$)',url,re.I) and len(re.findall('https?://',url,re.I))==1:
+        raise ValueError('Link contains spaces. Copy the full URL with spaces encoded as %20.')
+    if any(c.isspace() for c in url) or url.startswith(('<','(')):
+        links=re.findall(r"""https?://[^\s<>"']+""",url,re.I)
+        if len(links)!=1:
+            raise ValueError('Paste one public video link at a time.')
+        url=links[0].rstrip('.,!;،۔')
+        while url.endswith(')') and url.count(')')>url.count('('):
+            url=url[:-1]
+    if url.startswith('//'):
+        url='https:'+url
+    elif re.match(r'^(?:[\w-]+\.)+[a-zA-Z]{2,}(?=[:/?#]|$)',url):
+        url='https://'+url
+    u = urlsplit(url)
+    if u.scheme not in ('https','http') or not u.hostname or u.username is not None or u.port not in (None,80,443):
+        raise ValueError("Paste a public HTTP or HTTPS video link.")
+    if len(url)>8192 or any(c.isspace() for c in url) or '\\' in url:
+        raise ValueError("Check your link for spaces or invalid characters.")
+    if u.hostname in ('youtu.be','www.youtu.be') and re.fullmatch(r'/[a-zA-Z0-9_-]{11}/?', u.path):
+        return 'https://www.youtube.com/watch?v=' + u.path.strip('/')
+    if u.hostname in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com') and u.path.rstrip('/') in ('/playlist','/watch'):
+        fields=parse_qs(u.query)
+        video=fields.get('v',[''])[0]
+        mix=re.fullmatch(r'RD([a-zA-Z0-9_-]{11})',fields.get('list',[''])[0])
+        if not video and mix:
+            video=mix[1]
+        if re.fullmatch(r'[a-zA-Z0-9_-]{11}',video):
+            return 'https://www.youtube.com/watch?v='+video
+    return url
+
+# Ephemeral handles prevent signed source URLs from appearing in the UI or history.
+choices = {}
+
+def list_sources(page, sources):
+    now = time.monotonic()
+    options = []
+    with lock:
+        for handle in list(choices):
+            if choices[handle][0] <= now:
+                choices.pop(handle)
+        for item in sources[:discovery.MAX_SOURCES]:
+            while len(choices) >= 200:
+                choices.pop(next(iter(choices)))
+            handle = secrets.token_hex(16)
+            choices[handle] = (now+600, page, item)
+            options.append(dict(id=handle, title=item['title'], kind=item['kind'],
+                                host=urlsplit(item['url']).hostname))
+    return options
+
+def poster_data(dl, src):
+    from yt_dlp.networking.exceptions import RequestError
+    if not src:
+        return None
+    try:
+        with dl.urlopen(validate(src)) as response:
+            mime=response.headers.get('Content-Type','').split(';')[0].lower()
+            if mime not in ('image/jpeg','image/png','image/webp'):
+                return None
+            raw=response.read(256001)
+            if len(raw)<=256000:
+                return 'data:'+mime+';base64,'+base64.b64encode(raw).decode()
+    except (ValueError,OSError,RequestError):
+        return None
+
+def guard_network():
+    resolve = socket.getaddrinfo
+    def public_only(*args,**kw):
+        rows = resolve(*args,**kw)
+        for row in rows:
+            ip = ip_address(row[4][0])
+            if not ip.is_global or ip.is_multicast:
+                raise OSError("Private network addresses are blocked")
+        return rows
+    socket.getaddrinfo = public_only
+
+def check_space(required=0):
+    if shutil.disk_usage(tempfile.gettempdir()).free < required + 128 * 1024**2:
+        raise ValueError('Not enough temporary disk space.')
+
+def video_info(result):
+    formats = result.get('formats') or []
+    heights = sorted({f['height'] for f in formats if f.get('height') and f.get('vcodec') != 'none'}, reverse=True)
+    tracks = result.get('requested_formats') or [result]
+    sizes = [f.get('filesize') or f.get('filesize_approx') for f in tracks]
+    return dict(title=str(result.get('title') or 'Video')[:200], duration=result.get('duration'),
+                heights=heights, size=sum(sizes) if all(sizes) else None,
+                height=result.get('height'), ext=result.get('ext'),
+                silent=all(f.get('acodec') == 'none' for f in tracks))
+
+def public_youtube_details(dl, url):
+    canonical = validate(url)
+    if not re.fullmatch(r'https://www\.youtube\.com/watch\?v=[\w-]{11}', canonical):
+        return None
+    endpoint = 'https://www.youtube.com/oembed?format=json&url=' + quote(canonical, safe='')
+    from yt_dlp.networking.exceptions import RequestError
+    try:
+        with dl.urlopen(endpoint) as response:
+            item = json.loads(response.read(65536))
+    except (RequestError, OSError, ValueError):
+        return None
+    if isinstance(item, dict) and isinstance(item.get('title'), str) and item['title'].strip():
+        return dict(title=item['title'][:200], author=str(item.get('author_name') or '')[:120],
+                    partial=True, heights=[])
+    return None
+
+def worker():
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError
+    data=json.load(sys.stdin)
+    guard_network()
+    preview = data.get('preview') is True
+    limit=data['quality']
+    constraint = '[height<='+limit+']' if limit!='best' else ''
+    last=0
+    def progress(d):
+        nonlocal last
+        if d.get('status') != 'finished' and time.monotonic()-last<.4: return
+        check_space()
+        info = d.get('info_dict') or {}
+        track = 'Audio' if info.get('vcodec') == 'none' else ('Video' if info.get('acodec') == 'none' else 'Media')
+        last=time.monotonic()
+        total=d.get('total_bytes') or d.get('total_bytes_estimate')
+        done=d.get('downloaded_bytes',0)
+        print(json.dumps(dict(track=track,speed=d.get("speed"),eta=d.get("eta"),mb=round(done/1048576,1),pct=min(100,round(done*100/total)) if total else None)),flush=True)
+    class Logger:
+        def debug(self,*a): pass
+        def warning(self,msg): print(msg,file=sys.stderr)
+        def error(self,msg): print(msg,file=sys.stderr)
+    # Run the same format selection for both paths. Simulation stops before writing media.
+    options=dict(simulate=preview,noplaylist=True,playlist_items='1',quiet=True,logger=Logger(),
+        proxy='',cachedir=False,socket_timeout=20,retries=2,fragment_retries=2,
+        outtmpl='clip.%(ext)s',progress_hooks=[progress],js_runtimes={'node':{}},
+        format=f'bv{constraint}+ba/b{constraint}/bv{constraint}'+
+               ('/bv[height=?0]+ba/b[height=?0]/bv[height=?0]' if constraint else ''),
+        format_sort=['res','vcodec:h264','acodec:aac'],merge_output_format='mp4/mkv',
+        match_filter=lambda info,**kw: 'Live videos are unsupported' if info.get('is_live') else None)
+    options.update(hls_prefer_native=True,skip_unavailable_fragments=False,
+                   concurrent_fragment_downloads=3,allow_unplayable_formats=False)
+    original=data['url']
+    selected=data.get('_selected')
+    provider=discovery.platform(original)
+    is_page=provider=='Generic' and not discovery.MEDIA.search(original)
+    def emit(**event):
+        print(json.dumps(event),flush=True)
+    def offer(items):
+        if len(items)>1 or (items and scan and preview):
+            emit(sources=items)
+            return True
+        return False
+    def referer(page,target):
+        # Avoid sending the original query or path to a different host.
+        ref=urlsplit(page)
+        if ref.netloc!=urlsplit(target).netloc:
+            return ref.scheme+'://'+ref.netloc+'/'
+        return page
+    if selected:
+        options['http_headers']={'Referer':referer(selected['page'],original)}
+    with YoutubeDL(options) as dl:
+        items=[]
+        scan=data.get('scan') is True
+        if is_page and not selected:
+            emit(status='Looking for videos on the page.')
+            items=discovery.inspect_page(dl,original,validate,render=scan,report=emit)
+            if offer(items):
+                return
+        target=original
+        def extract_item(item):
+            with YoutubeDL(dict(options,http_headers={'Referer':referer(item['page'],item['url'])})) as player:
+                return player.extract_info(item['url'],download=True)
+        try:
+            if len(items)==1 and items[0]['page']!=original:
+                target=items[0]['url']
+                result=extract_item(items[0])
+            else:
+                result=dl.extract_info(original,download=True)
+        except DownloadError as error:
+            if preview:
+                basic=public_youtube_details(dl,original)
+                if basic:
+                    emit(info=basic)
+                    return
+            message=str(error).lower()
+            if selected or not is_page or any(x in message for x in (
+                    'drm','sign in','login required','http error 403','http error 429','private network')):
+                raise
+            if not items and not scan:
+                emit(status='Checking the rendered page for public videos.')
+                items=discovery.inspect_page(dl,original,validate,render=True,report=emit)
+                if offer(items):
+                    return
+            if not items or target==items[0]['url']:
+                raise
+            print('Checking embedded sources',file=sys.stderr)
+            target=items[0]['url']
+            result=extract_item(items[0])
+        if result and result.get('entries') is not None:
+            result=next(iter(result['entries']),None)
+        if not result: raise ValueError("No video")
+        source=selected or (items[0] if items else {})
+        protocol=result.get('protocol') or ''
+        kind='HLS' if 'm3u8' in protocol else 'DASH' if 'dash' in protocol else discovery.label(target)
+        site=result.get('extractor_key') or provider
+        display=site if site!='Generic' else urlsplit(target).hostname
+        if preview:
+            info=video_info(result)
+            poster=poster_data(dl,result.get('thumbnail') or source.get('poster'))
+            emit(info=dict(info,platform=display,kind=kind,poster=poster))
+            return
+        try:
+            emit(metadata=dict(video_info(result),platform=display,kind=kind))
+        except (TypeError, ValueError, AttributeError):
+            pass  # Optional metadata must never block a completed download.
+        print(json.dumps(dict(status='Checking the downloaded file.')),flush=True)
+        Path('title.txt').write_text(result.get('title') or 'Video',encoding='utf8')
+
+def remove_temp(directory):
+    for delay in (0, .1, .5, 1):
+        if delay: time.sleep(delay)
+        try:
+            shutil.rmtree(directory)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            continue
+    print(f'Could not delete temporary directory {directory}', file=sys.stderr)
+
+def cleanup(token):
+    with lock: item=files.pop(token,None)
+    if item: remove_temp(item[0].parent)
+
+def video_extension(path):
+    # Identify the actual container even for signed CDN URLs without a file extension.
+    probe=subprocess.run(['ffprobe','-v','error','-select_streams','V:0','-show_entries',
+        'stream=codec_type:format=format_name:format_tags=major_brand','-of','json',
+        '-protocol_whitelist','file,pipe','-format_whitelist',
+        'mov,matroska,avi,flv,mpegts,mpeg,asf,ogg',str(path)],capture_output=True,timeout=30)
+    if not probe.returncode:
+        info=json.loads(probe.stdout)
+        fmt=info.get('format',{})
+        container=fmt.get('format_name','').split(',')[0]
+        if any(stream.get('codec_type')=='video' for stream in info.get('streams',[])):
+            if container=='mov':
+                brand=fmt.get('tags',{}).get('major_brand','').strip()
+                if brand=='qt': return '.mov'
+                if brand.startswith('3gp'): return '.3gp'
+                return '.mp4'
+            if container=='matroska':
+                return '.webm' if path.suffix.lower()=='.webm' else '.mkv'
+            extensions={'mpegts':'.ts','mpeg':'.mpg','avi':'.avi','flv':'.flv','asf':'.wmv','ogg':'.ogv'}
+            if container in extensions: return extensions[container]
+    raise ValueError('No readable video found. Try a public video page or direct video link.')
+
+def download(data,send):
+    if not isinstance(data,dict):
+        raise ValueError('Expected a video link and quality.')
+    url=data.get('url')
+    if url is None:
+        raise ValueError('Video URL is required.')
+    local = {'sample':('sample.mp4','ReelDrop sample',360,3),
+             'afterglow':('sunset.mp4','Afterglow',540,8)}.get(url) if isinstance(url,str) else None
+    if not local: data['url']=validate(url)
+    if data.get('quality') not in ('best','1080','720','480'): raise ValueError('Choose a valid quality.')
+    data.pop('_selected',None)
+    if data.get('source'):
+        if not isinstance(data['source'],str):
+            raise ValueError('Invalid selection.')
+        with lock:
+            entry=choices.get(data['source'])
+        if not entry or entry[0]<=time.monotonic() or entry[1]!=data['url']:
+            raise ValueError('Selection expired. Scan the page again.')
+        data['_selected']=entry[2]
+        data['url']=validate(entry[2]['url'])
+        data['scan']=False
+    key = details_key(data)
+    preview = data.get('preview') is True
+    metadata = None
+    if preview and not data.get('scan'):
+        cached = cached_details(key)
+        if cached:
+            send(dict(info=cached))
+            return
+    if preview and local:
+        filename,title,height,duration=local
+        send(dict(info=dict(title=title,duration=duration,heights=[height],height=height,
+                            size=(ROOT/filename).stat().st_size,ext='mp4',silent=url=='afterglow')))
+        return
+    check_space()
+    directory=Path(tempfile.mkdtemp(prefix='ReelDrop-'))
+    saved=False
+    try:
+        send(dict(status='Finding video…'))
+        if local:
+            filename,title,_,_=local
+            shutil.copyfile(ROOT/filename,directory/'clip.mp4')
+        else:
+            with (directory/'errors.log').open('wb') as err:
+                with subprocess.Popen([sys.executable,'-X','utf8','-u',str(ROOT/'app.py'),'worker'],cwd=directory,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err) as proc:
+                    timer=threading.Timer(1800,proc.kill)
+                    timer.start()
+                    try:
+                        proc.stdin.write(json.dumps(data).encode())
+                        proc.stdin.close()
+                        for line in proc.stdout:
+                            try: update=json.loads(line)
+                            except ValueError: continue
+                            if 'sources' in update:
+                                send(dict(choices=list_sources(data['url'],update['sources'])))
+                                return
+                            if 'metadata' in update:
+                                metadata = update['metadata']
+                                continue
+                            if preview and 'info' in update and not update['info'].get('partial'):
+                                remember_details(key, update['info'])
+                            send(update)
+                        proc.wait()
+                    finally:
+                        timer.cancel()
+                        if proc.poll() is None: proc.kill()
+            if proc.returncode:
+                raw=(directory/'errors.log').read_text(encoding='utf8',errors='replace')
+                raw=raw.rsplit('Checking embedded sources',1)[-1]
+                lines=[line for line in raw.splitlines() if line.startswith('ERROR:')]
+                detail=lines[-1] if lines else (raw.strip().splitlines() or ['Worker exited without a message.'])[-1]
+                detail=re.sub(r'https?://[^ ]+', '[link]', detail, flags=re.I)[:320]
+                log=detail.lower()
+                if 'winerror 10013' in log: raise ValueError('Windows blocked the outbound connection (10013). If using a restricted preview, launch Start.cmd from File Explorer on your PC and retry.')
+                if 'private network' in log: raise ValueError('Only public links are supported.')
+                if 'format is not available' in log: raise ValueError('This resolution is unavailable. Try Best available.')
+                if 'no module named' in log: raise ValueError('Install yt-dlp using the setup instructions.')
+                for key, reason in [
+                    ('unsupported url','No public video found. Try Scan page or paste a direct video link.'),
+                    ('http error 403','The source refused access (403). Check that the video is publicly accessible.'),
+                    ('http error 404','Video not found (404). Check the link.'),
+                    ('http error 429','Too many requests (429). Wait before retrying.'),
+                    ('certificate_verify_failed','Certificate verification failed. Check the PC clock and trusted certificates.'),
+                    ('getaddrinfo failed','Could not resolve the site address. Check the domain and DNS.'),
+                    ('timed out','The source timed out. Retry later.'),
+                    ('drm protected','DRM-protected videos are unsupported.'),
+                    ('challenge solving failed','Video extraction failed. Update yt-dlp and its default dependencies.'),
+                    ('no space left','Not enough temporary disk space.'),
+                ]:
+                    if key in log: raise ValueError(reason)
+                if re.search(r'\b(?:sign in|log in|login required|login is required|requires login)\b', log):
+                    if preview:
+                        raise ValueError('The site requested verification for video details. If Download video works, check details again afterwards.')
+                    raise ValueError('This site requires sign-in or verification. Try a public video.')
+                raise ValueError(('Video details unavailable: ' if preview else 'Download failed: ')+detail)
+            if data.get('preview') is True:
+                return
+            title=(directory/'title.txt').read_text(encoding='utf8')
+        path=next((f for f in directory.glob('clip.*') if f.name.count('.')==1
+                   and f.suffix.lower() not in ('.part','.ytdl','.tmp') and f.is_file()),None)
+        if not path: raise ValueError('No supported video found at this link.')
+        extension=video_extension(path)
+        if metadata:
+            remember_details(key, dict(metadata, size=path.stat().st_size, ext=extension.lstrip('.')))
+        token=secrets.token_hex(20)
+        name=''.join(c for c in title if c.isalnum() or c in ' -_')[:100].strip() or 'Video'
+        name+=extension
+        expiry=threading.Timer(1800,cleanup,args=(token,))
+        expiry.daemon=True
+        with lock: files[token]=(path,name,expiry)
+        expiry.start()
+        saved=True
+        send(dict(file='/file/'+token,name=name,size=path.stat().st_size))
+    finally:
+        if not saved: remove_temp(directory)
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        if self.headers.get('Host')!=HOST: return self.send_error(403)
+        if self.path=='/':
+            path=ROOT/'index.html'
+            name=None
+        elif self.path in ('/sunset.mp4','/sunset.webp'):
+            return self.serve_demo(ROOT/self.path[1:])
+        elif self.path.startswith('/file/'):
+            # Claim once before opening the file. Expiry cannot remove an active transfer.
+            with lock: item=files.pop(self.path[6:],None)
+            if not item: return self.send_error(410,'File expired. Prepare it again.')
+            path,name,expiry=item
+            expiry.cancel()
+        else: return self.send_error(404)
+        try:
+            self.send_file(path,name)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        finally:
+            if name is not None:
+                remove_temp(path.parent)
+
+    def serve_demo(self,path):
+        size=path.stat().st_size
+        start,end=0,size-1
+        requested=self.headers.get('Range')
+        if requested:
+            match=re.fullmatch(r'bytes=(\d{0,16})-(\d{0,16})', requested)
+            if match and any(match.groups()):
+                first,last=match.groups()
+                if first:
+                    start=int(first)
+                    if last: end=min(end,int(last))
+                else:
+                    start=max(0,size-int(last))
+            else:
+                start=size
+            if start>end:
+                self.send_response(416)
+                self.send_header('Content-Range',f'bytes */{size}')
+                self.end_headers()
+                return
+        self.send_response(206 if requested else 200)
+        self.send_header('Content-Type','video/mp4' if path.suffix=='.mp4' else 'image/webp')
+        self.send_header('Cache-Control','private, max-age=3600')
+        self.send_header('Accept-Ranges','bytes')
+        if requested:
+            self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+        self.send_header('Content-Length',str(end-start+1))
+        self.end_headers()
+        with path.open('rb') as stream:
+            stream.seek(start)
+            try:
+                self.wfile.write(stream.read(end-start+1))
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                pass
+
+    def send_file(self,path,name):
+        with path.open('rb') as stream:
+            self.send_response(200)
+            self.send_header('Content-Type','application/octet-stream' if name else 'text/html; charset=utf-8')
+            if name: self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name))
+            self.send_header('Content-Length',str(path.stat().st_size))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Frame-Options','DENY')
+            self.end_headers()
+            shutil.copyfileobj(stream,self.wfile)
+            self.wfile.flush()
+    def do_POST(self):
+        if self.path!='/prepare' or self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('Content-Type')!='application/json': return self.send_error(403)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+        except ValueError:
+            return self.send_error(400)
+        if not 0<length<16000: return self.send_error(400)
+        self.send_response(200)
+        self.send_header('Content-Type','application/x-ndjson')
+        self.end_headers()
+        def send(obj): self.wfile.write(json.dumps(obj).encode()+b'\n')
+        if not slots.acquire(False): return send(dict(error='Two downloads are running. Please wait.'))
+        try: download(json.loads(self.rfile.read(length)),send)
+        except json.JSONDecodeError: send(dict(error='Invalid request data.'))
+        except ValueError as e: send(dict(error=str(e)))
+        except Exception: send(dict(error='Processing failed. Check FFmpeg and available disk space.'))
+        finally: slots.release()
+
+if __name__=='__main__':
+    if 'worker' in sys.argv: worker()
+    else:
+        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+        print('ReelDrop running at',URL,'— press Ctrl+C to stop.')
+        if '--open' in sys.argv: webbrowser.open(URL)
+        try: server.serve_forever()
+        except KeyboardInterrupt: pass
+        finally:
+            server.server_close()
+            for token in list(files): cleanup(token)
+
+
+

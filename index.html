@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Find public video sources, preview available formats and save videos with ReelDrop, a local video downloader built for Windows.">
+<title>ReelDrop | Local Video Downloader</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='11' fill='%23ff793d'/%3E%3Cpath d='M12 8L27 18L12 28Z'/%3E%3C/svg%3E">
+<style>*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:90px}
+body{--bg:#0e0e10;--paper:#19191c;--fg:#f8f7f5;--muted:#acaab2;--border:#ffffff21;--blue:#ff884e;--light:#ffffff0d;--accent:#ff793d;--glow:#ee541225;--panel:#151517;--line:#ffffff09;color-scheme:dark;color:var(--fg);background:var(--bg);margin:0;font:16px "Segoe UI",Arial,sans-serif}
+body:not(.dark){--bg:#fffdf9;--paper:#fff;--fg:#211e1c;--muted:#655e5b;--border:#23170625;--light:#3619060b;--blue:#bb440d;--panel:#faf6f1;--glow:#ff834929;--line:#4019000a;color-scheme:light}
+a{color:inherit;text-decoration:none}button,select,input{color:inherit;font:inherit;background:none;border:none;min-width:0}button,select,summary{cursor:pointer}button,a,select{transition:background .16s,color .16s,transform .16s}button{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;padding:10px 14px;font-size:14px;border-radius:10px}button:disabled{opacity:.55;cursor:wait}button:hover{background:var(--light)}button:active{transform:translateY(1px)}:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.row,nav,.logo,.wrap,.brands,.brands div{display:flex;align-items:center;gap:10px}
+.wrap,.inner{width:min(1160px,90%);margin:auto}.wrap{justify-content:space-between}
+header{border-bottom:1px solid var(--border);background:var(--bg)}
+header .wrap{height:76px}.logo{font-size:25px;letter-spacing:-1.3px;font-weight:750;gap:9px}
+.logo svg{width:36px;height:36px}nav{gap:32px;font-size:14px;font-weight:500;color:var(--muted)}
+nav a:hover,footer a:hover,.tools button:hover{color:var(--blue)}#historyBtn,#theme,#menu{border:1px solid var(--border)}#theme,#menu{padding:10px}
+.dark .moon,body:not(.dark) .sun,#menu{display:none}
+.hero{position:relative;isolation:isolate;background:radial-gradient(ellipse 54% 86% at 76% 42%,var(--glow),transparent 95%)}
+.hero:before{content:"";position:absolute;inset:0;z-index:-1;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:52px 52px;mask-image:linear-gradient(to left,#000,transparent 95%)}
+.hero .inner{display:grid;grid-template-columns:1fr 1fr;gap:6%;align-items:center;padding:clamp(60px,6.4vw,98px) 0}
+.hero article,figure,form,.field,.actions,.card{min-width:0}
+.badge,.eyebrow{display:flex;align-items:center;gap:9px;text-transform:uppercase;font-size:11px;font-weight:700;letter-spacing:1.65px;color:var(--blue)}
+.badge:before{content:"";width:7px;height:7px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 5px #ff74381c;margin-left:4px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-weight:730;font-size:clamp(56px,5.65vw,80px);letter-spacing:-.061em;line-height:1.01;margin:21px 0}
+h1 span{display:block;color:var(--blue)}
+p{color:var(--muted);line-height:1.6}
+.lead{font-size:18px;max-width:475px;letter-spacing:-.2px}
+form{margin-top:27px}
+.field{display:flex;gap:12px;align-items:center;border:1px solid var(--border);background:var(--paper);border-radius:14px;padding:9px 9px 9px 17px;box-shadow:0 6px 20px #0000000a}
+.field:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px #ff793d20}
+.field>svg{color:var(--muted)}input{width:100%;outline:none!important;font-size:15px}input::placeholder{color:var(--muted)}
+#paste{background:var(--light);padding:10px 13px;border:1px solid var(--border)}
+.actions{margin-top:12px;display:grid;grid-template-columns:39% 1fr;gap:12px}
+select,.primary{height:52px;border-radius:12px;width:100%;font-size:15px;font-weight:600}
+select{padding:0 14px;background:var(--paper);border:1px solid var(--border)}
+button.primary{background:var(--accent);color:#201207;font-weight:700;font-size:16px}
+.primary:hover,#sample:hover{background:#ff996b}
+.tools{margin:13px 0 0;flex-wrap:wrap;gap:12px}
+.tools button{padding:5px 1px;color:var(--muted);font-size:14px;font-weight:500}
+.tools svg{width:16px;height:16px}.divider{height:13px;width:1px;background:var(--border);margin:0 4px}
+figure{border:1px solid var(--border);background:var(--paper);border-radius:23px;padding:11px;box-shadow:0 28px 64px #0003,0 0 90px #ff6a1212}
+.film{position:relative;border-radius:15px;overflow:hidden;background:#18131e;aspect-ratio:16/9}
+video{display:block;width:100%;height:100%;object-fit:cover}
+#playClip{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;background:#160e18aa;color:white;border:1px solid #fff9;backdrop-filter:blur(9px)}
+#playClip svg{width:28px;height:28px;fill:currentColor;stroke:none;margin-left:4px}
+#playClip:hover{transform:scale(1.06)}[hidden]{display:none!important}
+.stamp,.duration{position:absolute;background:#14121bbf;color:white;padding:6px 9px;border-radius:6px;font-size:11px;letter-spacing:1.1px;font-weight:600;pointer-events:none}.stamp{top:14px;left:14px}.duration{bottom:13px;right:14px;letter-spacing:.4px}
+.playing .stamp,.playing .duration{display:none}
+figcaption{display:flex;align-items:center;gap:12px;padding:16px 8px 6px}
+figcaption strong{font-size:16px;letter-spacing:-.25px}small{display:block;color:var(--muted);margin-top:5px;font-size:13px}
+#sample{margin-left:auto;background:var(--light);border:1px solid var(--border);padding:10px 12px}#sample:hover{color:#211108}
+.platforms{border-block:1px solid var(--border);padding:27px 0}
+.brands{justify-content:space-around;gap:23px;flex-wrap:wrap;font-size:16px;letter-spacing:-.3px;font-weight:600}
+.brands div{gap:8px}.brands svg{width:25px;height:25px;stroke:none}.brands div:last-child{color:var(--muted);font-size:14px;font-weight:500}
+.section{padding:85px 0;border-bottom:1px solid var(--border)}
+h2{font-size:clamp(34px,3.5vw,47px);letter-spacing:-.052em;line-height:1.12;margin:14px 0 32px}
+h3{font-size:21px;letter-spacing:-.65px;margin:20px 0 8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{border:1px solid var(--border);padding:26px;border-radius:17px;background:var(--panel)}
+.card .row{justify-content:space-between;color:var(--muted);font:13px Consolas,monospace}
+.card svg{color:var(--blue);width:26px;height:26px}.card p,details p{font-size:15px}
+.split{display:grid;grid-template-columns:4fr 5fr;gap:9%}.split h2{margin-bottom:18px}
+.pipeline{padding:0;margin:0;list-style:none;counter-reset:step}
+.pipeline li{display:flex;gap:18px;padding:19px 0;border-bottom:1px solid var(--border);line-height:1.5;counter-increment:step}
+.pipeline li:before{content:'0' counter(step);color:var(--blue);font:14px/1.7 Consolas,monospace}
+.pipeline li:last-child{border:0}.pipeline li:first-child{padding-top:0}
+.pipeline p{font-size:15px;margin-top:5px}
+details{border-bottom:1px solid var(--border);padding:20px 0}details:first-child{padding-top:0}
+summary{display:flex;justify-content:space-between;gap:18px;font-size:17px;font-weight:600;letter-spacing:-.25px}
+summary:after{content:'+';color:var(--blue)}details[open] summary:after{content:'\2212'}details p{margin-top:12px}
+footer{padding:35px 0;color:var(--muted);font-size:14px}footer .logo{font-size:20px;color:var(--fg)}
+footer button,#help{color:var(--blue);padding-left:0}
+#status:not(:empty),#summary:not(:empty),#picker{margin-top:15px;background:var(--paper);padding:15px;border-radius:12px;font-size:14px;border:1px solid var(--border);overflow-wrap:anywhere;line-height:1.5}
+#picker select{margin-top:8px;text-overflow:ellipsis}#summary img{width:145px;border-radius:8px}#summary .platform,#status a{color:var(--blue);display:block;margin:6px 0}
+progress{width:100%;accent-color:var(--accent);display:block;margin-top:8px}
+dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);border-radius:22px;width:min(470px,92%);padding:24px}dialog::backdrop{background:#08090dc9;backdrop-filter:blur(6px)}dialog p{font-size:15px;margin:14px 0}dialog button{color:var(--blue)}dialog h2{font-size:24px;margin:0 auto 0 0}
+#items div{border-bottom:1px solid var(--border);padding:16px 0;overflow-wrap:anywhere}#items button{padding:9px 0}
+@media(max-width:950px){nav{gap:17px}.hero .inner{gap:4%}.lead{font-size:16px}.actions{grid-template-columns:42% 1fr}button.primary,select{font-size:14px;padding-inline:9px}figcaption{gap:5px;padding:11px 3px 2px}#sample{font-size:13px}.grid{gap:12px}.card{padding:18px}}
+@media(max-width:820px){header .wrap{height:66px}header{position:relative;z-index:3}#menu{display:flex}nav{display:none;position:absolute;top:100%;left:0;width:100%;padding:20px 5%;background:var(--bg);border-bottom:1px solid var(--border);flex-wrap:wrap}nav.open{display:flex}.hero .inner{grid-template-columns:1fr;gap:38px;max-width:590px;padding:48px 0}.section{padding:54px 0}.grid,.split{grid-template-columns:1fr;gap:18px}.brands{gap:20px}.brands div{font-size:14px}.lead{max-width:100%}.card h3{margin-top:13px}footer .wrap{flex-wrap:wrap}.logo{font-size:22px}.logo svg{width:31px;height:31px}h1{font-size:clamp(45px,11.5vw,64px)}}
+@media(max-width:520px){header .row{gap:6px}header button,#historyBtn,#theme,#menu{padding:8px}#historyBtn span,#paste svg,#sample svg{display:none}.hero .inner{padding:37px 0}.badge{font-size:10px}h1{margin:17px 0}.field{gap:8px;padding-left:10px}.field>svg{display:none}.tools{gap:6px}.tools button{font-size:13px}.actions{gap:8px}.primary svg{width:17px}button.primary{gap:5px}.brands{gap:18px;justify-content:center}.brands div:last-child{width:100%;justify-content:center}.brands svg{width:21px;height:21px}figcaption small{font-size:12px}#sample{padding:9px}footer .wrap{flex-direction:column}footer{text-align:center}}
+@media(max-width:370px){.actions{grid-template-columns:1fr}.tools svg{display:none}.tools{gap:3px}figcaption{flex-wrap:wrap}#sample{margin-left:0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}#adBreak{width:min(460px,94vw);padding:20px;text-align:left}
+#adBreak .adlabel{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);font-weight:600}
+#adBreak .creative{position:relative;isolation:isolate;overflow:hidden;border-radius:16px;margin:15px 0 18px;padding:26px 20px;background:linear-gradient(125deg,#39190d,#953016 72%,#e76628);color:white}
+#adBreak .creative svg{position:absolute;right:-20px;top:18%;width:42%;height:auto;z-index:-1;transform:rotate(12deg)}
+#adBreak .creative strong{display:block;font-size:clamp(24px,6vw,32px);letter-spacing:-1px;line-height:1.12;margin:18px 0 10px}
+#adBreak .creative p{color:#e5ebff;font-size:14px;line-height:1.45;width:72%;margin:0}
+#adBreak .creative b{font-size:16px;letter-spacing:-.5px}
+#adBreak h2{font-size:19px;letter-spacing:-.4px}
+#adBreak progress{height:9px;display:block;margin:10px 0}
+#adBreak button{margin:10px auto 0;color:var(--muted);padding:9px 14px}
+#adFile{overflow-wrap:anywhere}
+</style>
+</head>
+<body class="dark" id="top">
+<svg style="display:none" aria-hidden="true"><defs>
+<g id="down"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></g>
+<g id="link"><path d="M10 13a5 5 0 0 0 7 .1l4-4a5 5 0 0 0-7-7L12 4M14 11a5 5 0 0 0-7-.1l-4 4a5 5 0 0 0 7 7l2-2"/></g>
+<g id="lens"><path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18"/></g>
+<g id="mark"><rect width="36" height="36" rx="11" stroke="none" fill="#ff793d"/><path stroke="#22150e" stroke-width="3.2" d="M11 9v11l6 6 8-8"/><path fill="#22150e" stroke="none" d="M17 7.5v11l9-5.5Z"/></g>
+</defs></svg>
+<header><div class="wrap">
+<a class="logo" href="#top"><svg viewBox="0 0 36 36"><use href="#mark"/></svg>ReelDrop</a>
+<nav id="nav" aria-label="Main"><a href="#downloader">Downloader</a><a href="#how">How it works</a><a href="#engineering">Under the hood</a><a href="#faq">FAQ</a></nav>
+<div class="row">
+<button id="historyBtn" aria-label="History"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><span>History</span></button>
+<button id="theme" aria-label="Toggle theme"><svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24"><path d="M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z"/></svg></button>
+<button id="menu" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button></div></div></header>
+<main>
+<section id="downloader" class="hero"><div class="inner">
+<article><div class="badge">Local video downloader</div>
+<h1>Save videos.<span>Watch offline.</span></h1>
+<p class="lead">Paste a public link, pick a quality and save the video directly to your device.</p>
+<form><div class="field"><svg viewBox="0 0 24 24"><use href="#link"/></svg>
+<input type="text" inputmode="url" aria-label="Video link" placeholder="Paste a video or page link" autocomplete="off" required maxlength="8192">
+<button id="paste" type="button"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H5v16h14V5h-3"/></svg>Paste</button></div>
+<div class="actions"><select aria-label="Maximum resolution"><option value="best">Best available</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option><option value="480">Up to 480p</option></select>
+<button class="primary"><svg viewBox="0 0 24 24"><use href="#down"/></svg>Download video</button></div>
+<div class="row tools">
+<button type="button" id="details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>Video details</button><i class="divider"></i>
+<button id="scan" type="button"><svg viewBox="0 0 24 24"><use href="#lens"/></svg>Scan page for videos</button></div>
+<div id="picker" hidden><small id="count"></small><select id="source" aria-label="Choose a video source"></select></div>
+<section id="summary" aria-live="polite"></section><div id="status" role="status"></div></form>
+</article>
+<figure><div class="film"><video id="clip" preload="metadata" playsinline muted src="/sunset.mp4" poster="/sunset.webp" aria-label="Afterglow, an illustrated sunset over a mountain lake"></video>
+<span class="stamp">SAMPLE VIDEO</span><span class="duration">0:08</span>
+<button id="playClip" aria-label="Play Afterglow"><svg viewBox="0 0 24 24"><path d="M5 3v18l16-9Z"/></svg></button></div>
+<figcaption><div><strong>Afterglow</strong><small>MP4 &nbsp;&middot;&nbsp; 540p &nbsp;&middot;&nbsp; <span id="clipSize">0.24 MB</span></small></div>
+<button type="button" id="sample"><svg viewBox="0 0 24 24"><use href="#down"/></svg>Save sample</button></figcaption>
+</figure></div></section>
+<section class="platforms" aria-label="Video sources"><div class="brands inner"><div><svg viewBox="0 0 24 24"><rect y="4" width="24" height="16" rx="5" fill="#fa0030"/><path d="M10 8v8l6-4z" fill="white"/></svg>YouTube</div>
+<div><svg viewBox="0 0 24 24" style="stroke:#e63778;stroke-width:2.4"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><circle cx="12" cy="12" r="4.5"/><circle cx="17.5" cy="6.5" r=".3"/></svg>Instagram</div>
+<div><svg viewBox="0 0 24 24"><path d="M14 3v13a4.7 4.7 0 1 1-5-4.6M14 3q1 6 6 6" stroke="currentColor" stroke-width="4"/></svg>TikTok</div>
+<div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#2177f5"/><path fill="white" d="M10 23v-9H7v-4h3V8q0-5 7-4v3q-3-.4-3 2v1h3l-.7 4H14v9Z"/></svg>Facebook</div><div>+ direct video links</div></div>
+</section>
+<section class="section" id="how"><div class="inner">
+<div class="eyebrow">How it works</div><h2>From a link to a local file.</h2>
+<div class="grid">
+<article class="card"><div class="row"><svg viewBox="0 0 24 24"><use href="#link"/></svg>01</div><h3>Paste a link</h3><p>Use a public video URL or a shared post. If the video sits inside a page, choose Scan page for videos.</p></article>
+<article class="card"><div class="row"><svg viewBox="0 0 24 24"><use href="#lens"/></svg>02</div><h3>Choose your clip</h3><p>Compare sources and check Video details for available resolutions, duration and estimated file size.</p></article>
+<article class="card"><div class="row"><svg viewBox="0 0 24 24"><use href="#down"/></svg>03</div><h3>Save to your device</h3><p>Follow the transfer progress. Once the file is ready, a five-second demo ad plays before your browser saves it.</p></article>
+</div></div></section>
+<section class="section" id="engineering"><div class="inner split"><div><div class="eyebrow">Under the hood</div><h2>What happens when you click download?</h2>
+<p>ReelDrop runs a Python server on your PC. The browser sends it a link and receives progress updates as each track downloads.</p><button id="help">Read the local setup guide &rarr;</button></div>
+<ol class="pipeline">
+<li><div><b>Source discovery</b><p>yt-dlp handles supported sites. A separate scanner checks public pages for embedded media and linked players.</p></div></li>
+<li><div><b>Video processing</b><p>FFmpeg combines separate audio and video tracks when needed. FFprobe checks the file for a readable video stream.</p></div></li>
+<li><div><b>File delivery</b><p>A single-use link sends the file to your browser. ReelDrop removes its temporary copy after transfer. Unused links expire in 30 minutes.</p></div></li>
+</ol></div></section>
+<section class="section" id="faq"><div class="inner split"><div><div class="eyebrow">FAQ</div><h2>Before you download.</h2></div><div>
+<details open><summary>Can I try it without a link?</summary><p>Yes. Play Afterglow above, then select Save sample to try the full download flow with a local file.</p></details>
+<details><summary>Which links work?</summary><p>ReelDrop can read direct video files, supported public posts and some on-demand HLS and DASH streams. Sites may block requests or require sign-in. Live and DRM-protected streams are unsupported.</p></details>
+<details><summary>Why is the resolution different?</summary><p>The quality setting is a maximum. When a source provides no resolution information, a direct file can exceed it. The original format may be MP4, WebM or MKV.</p></details>
+<details><summary>Where is my history stored?</summary><p>This browser remembers the last 20 requested filenames and times. Clear them from History. Clearing history leaves saved videos on your device.</p></details>
+<details><summary>What does a page scan do?</summary><p>On trusted public links, the scanner can follow download buttons and run page scripts in an isolated browser. Some file hosts require a separate step. Only save videos you own or have permission to download.</p></details>
+</div></div></section>
+</main>
+<footer><div class="wrap"><a class="logo" href="#top"><svg viewBox="0 0 36 36"><use href="#mark"/></svg>ReelDrop</a><span>Built by <a href="https://mszdev.vercel.app" target="_blank" rel="noopener noreferrer">Muhammad Salman &#8599;</a></span><a href="#top">Back to top &uarr;</a></div></footer>
+<dialog id="modal"><div class="row"><h2></h2><button id="closeBtn" aria-label="Close">âœ•</button></div><div id="items"></div></dialog>
+<dialog id="adBreak" aria-labelledby="adHeading" aria-describedby="adFile">
+ <div class="adlabel"><span>Advertisement</span><span>Demo &middot; 1 of 1</span></div>
+ <div class="creative">
+  <svg viewBox="0 0 150 170" aria-hidden="true">
+   <rect x="26" y="20" width="104" height="129" rx="17" fill="#99cbff" stroke="none" opacity=".45" transform="rotate(12 78 84)"/>
+   <rect x="9" y="19" width="103" height="127" rx="17" fill="#fff" stroke="none"/>
+   <rect x="17" y="27" width="87" height="88" rx="12" fill="#cbdfff" stroke="none"/>
+   <path d="M48 53l31 18-31 18Z" fill="#294cef" stroke="none"/>
+   <path d="M25 130h54" stroke="#5478fe" stroke-width="6"/>
+  </svg>
+  <b>ReelDrop</b>
+  <strong>One page.<br>More choices.</strong>
+  <p>Try Scan page for videos to pick the clip you want.</p>
+ </div>
+ <h2 id="adHeading">Your video is ready</h2>
+ <small id="adFile"></small>
+ <progress id="adProgress" max="5" value="0" aria-label="Time before download"></progress>
+ <div id="adClock" role="timer"></div>
+ <button id="cancelAd" type="button">Cancel download</button>
+</dialog>
+<script>
+const $=s=>document.querySelector(s),input=$('input'),statusBox=$('#status'),modal=$('#modal'),items=$('#items')
+const film=$('#clip'),play=$('#playClip'),menu=$('#menu')
+function toggleNav(open){
+ $('#nav').classList.toggle('open',open)
+ menu.setAttribute('aria-expanded',String(open))
+}
+menu.onclick=()=>toggleNav(!$('#nav').classList.contains('open'))
+$('#nav').onclick=()=>toggleNav(false)
+document.addEventListener('keydown',e=>{if(e.key==='Escape')toggleNav(false)})
+play.onclick=async()=>{
+ try{await film.play()}catch{film.controls=true;play.hidden=true}
+}
+film.onplay=()=>{play.hidden=true;film.controls=true;$('.film').classList.add('playing')}
+film.onended=()=>{film.controls=false;play.hidden=false;$('.film').classList.remove('playing');film.currentTime=0}
+const summary=$('#summary'),picker=$('#picker'),source=$('#source')
+function clearChoices(){source.replaceChildren();picker.hidden=true}
+function showChoices(options){
+ clearChoices()
+ source.add(new Option('Choose a video...', ''))
+ for(const [i,item] of options.entries()){
+  source.add(new Option((i+1)+'. '+item.title+' / '+item.kind+' / '+item.host,item.id))
+ }
+ $('#count').textContent=options.length===1?'1 source found':options.length+' sources found'
+ picker.hidden=false
+ statusBox.textContent='Choose a source to preview it before downloading.'
+ if(options.length===1){source.selectedIndex=1;statusBox.textContent='Source ready. Choose Video details or Download video.'}
+}
+source.onchange=()=>{resetDetails();if(source.value)prepare(input.value.trim(),true)}
+$('#scan').onclick=()=>{if(input.reportValidity()){clearChoices();prepare(input.value.trim(),true,true)}}
+function read(key){try{return localStorage.getItem(key)}catch{return null}}
+function save(key,value){try{localStorage.setItem(key,value)}catch{}}
+document.body.classList.toggle('dark',read('theme')!=='light')
+$('#theme').onclick=()=>save('theme',document.body.classList.toggle('dark')?'dark':'light')
+function show(title){$('#modal h2').textContent=title;items.replaceChildren();modal.showModal()}
+$('#closeBtn').onclick=()=>modal.close()
+$('#help').onclick=()=>{
+ show('Run ReelDrop locally')
+ items.innerHTML='<p>On Windows, install Python 3.11 or later, FFmpeg and FFprobe. Add them to PATH. Node.js and Edge or Chrome enable dynamic page scans.</p><p>Run Start.cmd and keep the terminal open. Your browser connects to 127.0.0.1 on port 8917. Press Ctrl+C in the terminal to stop.</p><p>Use trusted links and keep this single-user service on your own device.</p>'
+}
+function recent(){
+ try{return JSON.parse(read('reels')||'[]').filter(r=>typeof r?.name==='string' && typeof r.when==='string').slice(0,20)}
+ catch{return []}
+}
+function renderHistory(){
+ const rows=recent()
+ items.replaceChildren()
+ if(!rows.length){items.textContent='No download requests yet.';return}
+ rows.forEach((r,i)=>{
+  const row=document.createElement('div'),date=document.createElement('small'),remove=document.createElement('button')
+  row.textContent=r.name
+  date.textContent=r.when
+  remove.textContent='Remove'
+  remove.setAttribute('aria-label','Remove '+r.name+' from history')
+  remove.onclick=()=>{rows.splice(i,1);save('reels',JSON.stringify(rows));renderHistory()}
+  row.append(date,remove);items.append(row)
+ })
+ const clear=document.createElement('button')
+ clear.textContent='Clear history'
+ clear.onclick=()=>{save('reels','[]');renderHistory()}
+ items.append(clear)
+}
+$('#historyBtn').onclick=()=>{show('Download requests');renderHistory()}
+function timeLabel(seconds){
+ const n=Math.max(0,Math.round(seconds))
+ return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].slice(n>=3600?0:1).map(v=>String(v).padStart(2,'0')).join(':')
+}
+function showDetails(info){
+ const title=document.createElement('strong'),meta=document.createElement('small'),formats=document.createElement('small')
+ title.textContent=info.title
+ if(info.partial){
+  meta.textContent=info.author || 'YouTube'
+  formats.textContent='YouTube provided basic details only. Duration, quality and size are unavailable.'
+  summary.replaceChildren(title,meta,formats)
+  return
+ }
+ meta.textContent=[info.duration!=null?timeLabel(info.duration):'Duration unknown',info.height?info.height+'p':null,info.ext?.toUpperCase(),info.size?'About '+(info.size/1048576).toFixed(2)+' MB':'Size unknown'].filter(Boolean).join(' / ')
+ formats.textContent=info.heights.length?'Available resolutions: '+info.heights.map(h=>h+'p').join(', '):'Source did not report resolutions.'
+ if(info.silent)formats.textContent+=' No audio detected.'
+ summary.replaceChildren(title,meta,formats)
+ const badge=document.createElement('small')
+ badge.className='platform'
+ badge.textContent=[info.platform,info.kind].filter(Boolean).join(' / ')
+ summary.prepend(badge)
+ if(info.poster){
+  const image=document.createElement('img')
+  image.alt='Video thumbnail';image.src=info.poster
+  summary.prepend(image)
+ }
+}
+function resetDetails(){summary.replaceChildren();statusBox.replaceChildren()}
+input.oninput=()=>{clearChoices();resetDetails()}
+$('select').onchange=resetDetails
+$('#details').onclick=()=>{if(input.reportValidity())prepare(input.value.trim(),true)}
+$('#paste').onclick=async()=>{input.focus();try{input.value=(await navigator.clipboard.readText()).replace(/[\r\n]+/g,' ');clearChoices();resetDetails()}catch{statusBox.textContent='Use Ctrl + V to paste your link.'}}
+input.addEventListener('paste',e=>{
+ const value=e.clipboardData?.getData('text')
+ if(value && /[\r\n]/.test(value)){
+  e.preventDefault()
+  clearChoices();resetDetails()
+  input.setRangeText(value.replace(/[\r\n]+/g,' '),input.selectionStart,input.selectionEnd,'end')
+ }
+})
+$('#sample').onclick=()=>{film.pause();clearChoices();prepare('afterglow')}
+$('form').onsubmit=e=>{e.preventDefault();prepare(input.value.trim())}
+// One local house ad per prepared file. No external requests or tracking.
+function showAd(file){
+ const dialog=$('#adBreak'),bar=$('#adProgress'),clock=$('#adClock')
+ const duration=bar.max*1000
+ $('#adFile').textContent=file.name+' ('+(file.size/1048576).toFixed(2)+' MB)'
+ bar.value=0
+ clock.textContent='Download starts in '+bar.max+' seconds'
+ dialog.showModal()
+ return new Promise(resolve=>{
+  let elapsed=0,last=performance.now(),visible=!document.hidden
+  function finish(allowed){
+   clearInterval(timer)
+   document.removeEventListener('visibilitychange',tick)
+   dialog.oncancel=null
+   $('#cancelAd').onclick=null
+   dialog.close()
+   resolve(allowed)
+  }
+  function tick(){
+   const now=performance.now()
+   if(visible)elapsed+=now-last
+   last=now
+   visible=!document.hidden
+   bar.value=Math.min(elapsed,duration)/1000
+   if(!visible){clock.textContent='Countdown paused';return}
+   if(elapsed>=duration){finish(true);return}
+   const left=Math.ceil((duration-elapsed)/1000)
+   clock.textContent='Download starts in '+left+(left===1?' second':' seconds')
+  }
+  const timer=setInterval(tick,100)
+  document.addEventListener('visibilitychange',tick)
+  dialog.oncancel=e=>{e.preventDefault();finish(false)}
+  $('#cancelAd').onclick=()=>finish(false)
+ })
+}
+let preparing=false
+async function prepare(url,preview=false,scan=false){
+ if(preparing)return
+ if(!picker.hidden&&!source.value){statusBox.textContent='Choose a video first.';source.focus();return}
+ preparing=true
+ resetDetails()
+ const controls=document.querySelectorAll('form button,input,select,#sample,#scan')
+ controls.forEach(b=>b.disabled=true)
+ statusBox.textContent=preview?'Reading video details...':'Preparing video...'
+ try{
+ let response=await fetch('/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,preview,scan,source:source.value,quality:url==='afterglow'?'best':$('select').value})})
+ if(!response.ok)throw Error()
+ let pageScan=null
+ let reader=response.body.pipeThrough(new TextDecoderStream()).getReader(),buffer=''
+ while(true){let {done,value}=await reader.read();if(done)throw Error()
+ buffer+=value;let lines=buffer.split('\n');buffer=lines.pop()
+ for(let line of lines){let r=JSON.parse(line)
+ if(r.choices){showChoices(r.choices);return}
+ if(r.pageScan)pageScan=r.pageScan
+ if(r.error){
+  if(r.error.includes('Selection expired'))clearChoices()
+  statusBox.textContent=r.error
+  if(pageScan && (pageScan.manualLink || r.error.startsWith('No public video found'))){
+   if(pageScan.manualLink){
+    statusBox.textContent=pageScan.hostPages?.some(item=>item.generated)
+     ? 'The host opened its download options. Choose a file on the host page to continue.'
+     : 'No direct file was returned. The host may require an extra step.'
+    let position=0
+    for(const item of [...(pageScan.hostPages||[])].sort((a,b)=>Number(b.generated)-Number(a.generated))){
+     const url=new URL(item.url)
+     if(url.protocol!=='https:'||url.username||url.password)continue
+     const link=document.createElement('a')
+     link.href=url.href;link.target='_blank';link.rel='noopener noreferrer'
+     link.textContent=(++position)+'. '+(item.generated?'Open download options':'Open file page')+' / '+url.hostname+' / '+item.title
+     statusBox.append(link)
+    }
+    return
+   }
+   if(pageScan.checked && pageScan.rendered!==false){
+    statusBox.textContent='Checked '+pageScan.checked+' linked pages. No public video was found.'
+    return
+   }
+   if(pageScan.rendered===false){
+    statusBox.textContent='No static video was detected and the browser scan did not finish. Check Chrome or Edge and retry.'
+    return
+   }
+   statusBox.textContent=pageScan.players===0
+    ? 'No embedded player or direct video found among '+pageScan.links+' links. Paste the page where the video plays or a direct media URL.'
+    : 'A player or frame was found, but no public video source was available. Try a direct media URL.'
+  }
+  return
+ }
+ if(r.info){showDetails(r.info);statusBox.replaceChildren();return}
+ if(r.status)statusBox.textContent=r.status
+ if(r.mb!=null){
+  const values=[r.track||'Media',r.mb+' MB']
+  if(r.pct!=null)values.push(r.pct+'%')
+  if(r.speed)values.push((r.speed/1048576).toFixed(2)+' MB/s')
+  if(r.eta!=null)values.push(timeLabel(r.eta)+' left')
+  statusBox.textContent=values.join(' / ')
+  const bar=document.createElement('progress')
+  bar.max=100;bar.setAttribute('aria-label','Current track progress')
+  if(r.pct!=null)bar.value=r.pct
+  statusBox.append(bar)
+ }
+ if(r.file){
+  statusBox.textContent='Video ready. Your download will start after one short ad.'
+  if(!await showAd(r)){statusBox.textContent='Download cancelled.';return}
+  const link=document.createElement('a')
+  link.href=r.file
+  link.download=r.name
+  link.hidden=true
+  statusBox.textContent='Download requested for '+r.name+' ('+(r.size/1048576).toFixed(2)+' MB).'
+  statusBox.append(link)
+  link.click()
+  link.remove()
+  save('reels',JSON.stringify([{name:r.name,when:new Date().toLocaleString()},...recent()].slice(0,20)))
+  return
+ }
+ }}
+ }catch{statusBox.textContent='Connection interrupted. Make sure ReelDrop is running and try again.'}
+ finally{preparing=false;controls.forEach(b=>b.disabled=false);if(!picker.hidden&&!source.value)source.focus()}
+}
+</script></html>
