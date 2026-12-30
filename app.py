@@ -39,7 +39,8 @@ PLATFORM_HOSTS = {
     'tiktok': (
         ('tiktok.com','www.tiktok.com','m.tiktok.com','vm.tiktok.com','vt.tiktok.com'),
         ('v19-webapp-prime.tiktok.com','tiktokv.com','*.tiktokv.com','tiktokv.us','*.tiktokv.us',
-         'tiktokcdn.com','*.tiktokcdn.com','tiktokcdn-us.com','*.tiktokcdn-us.com'),
+         'tiktokcdn.com','*.tiktokcdn.com','tiktokcdn-us.com','*.tiktokcdn-us.com',
+         'tiktokcdn-eu.com','*.tiktokcdn-eu.com'),
     ),
     'twitter': (
         ('x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com','m.twitter.com','t.co'),
