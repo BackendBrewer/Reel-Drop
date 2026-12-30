@@ -1,0 +1,12 @@
+node_modules/
+__pycache__/
+dist/
+.env*
+*.py
+*.pyc
+*.cmd
+*.cjs
+Dockerfile
+render.yaml
+requirements.txt
+sample.mp4

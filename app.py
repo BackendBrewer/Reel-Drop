@@ -1,4 +1,4 @@
-import json, os, secrets, shutil, subprocess, sys, tempfile, threading, time, webbrowser
+import json, os, secrets, shutil, subprocess, sys, tempfile, threading, time, webbrowser, signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, quote, parse_qs, urljoin
@@ -10,12 +10,45 @@ import socket
 from hashlib import sha256
 
 ROOT = Path(__file__).resolve().parent
-PORT = 8917
-HOST = f"127.0.0.1:{PORT}"
-URL = "http://" + HOST
-slots = threading.BoundedSemaphore(2)
+CLOUD = os.environ.get('REELDROP_CLOUD') == '1'
+PORT = int(os.environ.get('PORT', '10000')) if CLOUD else 8917
+HOST = (os.environ.get('REELDROP_PUBLIC_HOST') or os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')).lower() if CLOUD else f"127.0.0.1:{PORT}"
+URL = 'https://' + HOST if CLOUD else 'http://' + HOST
+CLOUD_ORIGIN = os.environ.get('REELDROP_FRONTEND_ORIGIN', '').rstrip('/')
+CLOUD_KEY = os.environ.get('REELDROP_ACCESS_KEY', '')
+CLOUD_HOSTS = tuple(h.strip().lower().rstrip('.') for h in os.environ.get('REELDROP_ALLOWED_HOSTS','').split(',') if h.strip())
+CLOUD_MAX_BYTES = 50 * 1024**2
+CLOUD_TIMEOUT = 180
+CLOUD_EXPIRY = 300
+slots = threading.BoundedSemaphore(1 if CLOUD else 2)
 files = {}
 lock = threading.Lock()
+request_times = []
+
+def allowed_host(host):
+    host = str(host or '').lower().rstrip('.')
+    return any(host == item or (item.startswith('*.') and host.endswith(item[1:]) and host != item[2:]) for item in CLOUD_HOSTS)
+
+def verify_cloud_config():
+    if not re.fullmatch(r'[a-z0-9.-]+', HOST) or '.' not in HOST:
+        raise SystemExit('Set REELDROP_PUBLIC_HOST to the Render hostname.')
+    origin = urlsplit(CLOUD_ORIGIN)
+    if origin.scheme != 'https' or not origin.hostname or origin.netloc != origin.hostname or origin.path or origin.query or origin.fragment:
+        raise SystemExit('Set REELDROP_FRONTEND_ORIGIN to the exact HTTPS Vercel origin (no path).')
+    if len(CLOUD_KEY) < 32 or not CLOUD_KEY.isascii() or any(c.isspace() for c in CLOUD_KEY):
+        raise SystemExit('Set REELDROP_ACCESS_KEY to a random, private key of at least 32 characters.')
+    for host in CLOUD_HOSTS:
+        if not re.fullmatch(r'(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*', host):
+            raise SystemExit('REELDROP_ALLOWED_HOSTS must contain valid domain names.')
+
+def cloud_limit():
+    now = time.monotonic()
+    with lock:
+        request_times[:] = [t for t in request_times if now-t < 60]
+        if len(request_times) >= 8:
+            return False
+        request_times.append(now)
+        return True
 # Store display fields only, never media links or the original URL.
 recent_details = {}
 
@@ -68,6 +101,8 @@ def validate(url):
         raise ValueError("Paste a public HTTP or HTTPS video link.")
     if len(url)>8192 or any(c.isspace() for c in url) or '\\' in url:
         raise ValueError("Check your link for spaces or invalid characters.")
+    if CLOUD and not allowed_host(u.hostname):
+        raise ValueError('This source is not on the approved cloud host list.')
     if u.hostname in ('youtu.be','www.youtu.be') and re.fullmatch(r'/[a-zA-Z0-9_-]{11}/?', u.path):
         return 'https://www.youtube.com/watch?v=' + u.path.strip('/')
     if u.hostname in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com') and u.path.rstrip('/') in ('/playlist','/watch'):
@@ -117,6 +152,8 @@ def poster_data(dl, src):
 def guard_network():
     resolve = socket.getaddrinfo
     def public_only(*args,**kw):
+        if CLOUD and not allowed_host(args[0] if args else kw.get('host')):
+            raise OSError('Only approved source hosts are allowed')
         rows = resolve(*args,**kw)
         for row in rows:
             ip = ip_address(row[4][0])
@@ -160,6 +197,9 @@ def worker():
     from yt_dlp.utils import DownloadError
     data=json.load(sys.stdin)
     guard_network()
+    if CLOUD and sys.platform.startswith('linux'):
+        import resource
+        resource.setrlimit(resource.RLIMIT_FSIZE, (CLOUD_MAX_BYTES, CLOUD_MAX_BYTES))
     preview = data.get('preview') is True
     limit=data['quality']
     constraint = '[height<='+limit+']' if limit!='best' else ''
@@ -168,6 +208,10 @@ def worker():
         nonlocal last
         if d.get('status') != 'finished' and time.monotonic()-last<.4: return
         check_space()
+        if CLOUD and (d.get('total_bytes') or d.get('total_bytes_estimate') or d.get('downloaded_bytes') or 0) > CLOUD_MAX_BYTES:
+            raise ValueError('Cloud file limit is 50 MB.')
+        if CLOUD and sum(p.stat().st_size for p in Path('.').glob('clip*') if p.is_file()) > CLOUD_MAX_BYTES:
+            raise ValueError('Cloud file limit is 50 MB.')
         info = d.get('info_dict') or {}
         track = 'Audio' if info.get('vcodec') == 'none' else ('Video' if info.get('acodec') == 'none' else 'Media')
         last=time.monotonic()
@@ -188,6 +232,15 @@ def worker():
         match_filter=lambda info,**kw: 'Live videos are unsupported' if info.get('is_live') else None)
     options.update(hls_prefer_native=True,skip_unavailable_fragments=False,
                    concurrent_fragment_downloads=3,allow_unplayable_formats=False)
+    if CLOUD:
+        # Native HTTP, HLS and DASH only; no external network download subprocesses.
+        options.update(max_filesize=CLOUD_MAX_BYTES, concurrent_fragment_downloads=1,
+                       socket_timeout=12, retries=1, fragment_retries=1,
+                       postprocessor_args={'ffmpeg_i': ['-protocol_whitelist','file,pipe']})
+        if os.environ.get('REELDROP_MEDIA_TOOLS'):
+            options['ffmpeg_location'] = os.environ['REELDROP_MEDIA_TOOLS']
+        # Apply the protocol constraint to every format selector, including combined formats.
+        options['format'] = re.sub(r'\b(bv|ba|b)\b', r'\1[protocol~="^(https?|m3u8_native|http_dash_segments)$"]', options['format'])
     original=data['url']
     selected=data.get('_selected')
     provider=discovery.platform(original)
@@ -212,7 +265,7 @@ def worker():
         scan=data.get('scan') is True
         if is_page and not selected:
             emit(status='Looking for videos on the page.')
-            items=discovery.inspect_page(dl,original,validate,render=scan,report=emit)
+            items=discovery.inspect_page(dl,original,validate,render=scan and not CLOUD,report=emit)
             if offer(items):
                 return
         target=original
@@ -235,7 +288,7 @@ def worker():
             if selected or not is_page or any(x in message for x in (
                     'drm','sign in','login required','http error 403','http error 429','private network')):
                 raise
-            if not items and not scan:
+            if not items and not scan and not CLOUD:
                 emit(status='Checking the rendered page for public videos.')
                 items=discovery.inspect_page(dl,original,validate,render=True,report=emit)
                 if offer(items):
@@ -280,6 +333,13 @@ def remove_temp(directory):
 def cleanup(token):
     with lock: item=files.pop(token,None)
     if item: remove_temp(item[0].parent)
+
+def stop_worker(proc):
+    if CLOUD and sys.platform.startswith('linux'):
+        try: os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+    elif proc.poll() is None:
+        proc.kill()
 
 def video_extension(path):
     # Identify the actual container even for signed CDN URLs without a file extension.
@@ -338,6 +398,10 @@ def download(data,send):
                             size=(ROOT/filename).stat().st_size,ext='mp4',silent=url=='afterglow')))
         return
     check_space()
+    if CLOUD:
+        with lock:
+            if len(files) >= 3:
+                raise ValueError('Too many unclaimed files. Wait for them to expire or save them first.')
     directory=Path(tempfile.mkdtemp(prefix='ReelDrop-'))
     saved=False
     try:
@@ -347,8 +411,12 @@ def download(data,send):
             shutil.copyfile(ROOT/filename,directory/'clip.mp4')
         else:
             with (directory/'errors.log').open('wb') as err:
-                with subprocess.Popen([sys.executable,'-X','utf8','-u',str(ROOT/'app.py'),'worker'],cwd=directory,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err) as proc:
-                    timer=threading.Timer(1800,proc.kill)
+                worker_options = {}
+                if CLOUD:
+                    worker_options['env'] = {k:v for k,v in os.environ.items() if k != 'REELDROP_ACCESS_KEY'}
+                    if sys.platform.startswith('linux'): worker_options['start_new_session'] = True
+                with subprocess.Popen([sys.executable,'-X','utf8','-u',str(ROOT/'app.py'),'worker'],cwd=directory,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=err,**worker_options) as proc:
+                    timer=threading.Timer(CLOUD_TIMEOUT if CLOUD else 1800,stop_worker,args=(proc,))
                     timer.start()
                     try:
                         proc.stdin.write(json.dumps(data).encode())
@@ -368,7 +436,7 @@ def download(data,send):
                         proc.wait()
                     finally:
                         timer.cancel()
-                        if proc.poll() is None: proc.kill()
+                        if proc.poll() is None: stop_worker(proc)
             if proc.returncode:
                 raw=(directory/'errors.log').read_text(encoding='utf8',errors='replace')
                 raw=raw.rsplit('Checking embedded sources',1)[-1]
@@ -404,13 +472,15 @@ def download(data,send):
         path=next((f for f in directory.glob('clip.*') if f.name.count('.')==1
                    and f.suffix.lower() not in ('.part','.ytdl','.tmp') and f.is_file()),None)
         if not path: raise ValueError('No supported video found at this link.')
+        if CLOUD and path.stat().st_size > CLOUD_MAX_BYTES:
+            raise ValueError('Cloud file limit is 50 MB.')
         extension=video_extension(path)
         if metadata:
             remember_details(key, dict(metadata, size=path.stat().st_size, ext=extension.lstrip('.')))
         token=secrets.token_hex(20)
         name=''.join(c for c in title if c.isalnum() or c in ' -_')[:100].strip() or 'Video'
         name+=extension
-        expiry=threading.Timer(1800,cleanup,args=(token,))
+        expiry=threading.Timer(CLOUD_EXPIRY if CLOUD else 1800,cleanup,args=(token,))
         expiry.daemon=True
         with lock: files[token]=(path,name,expiry)
         expiry.start()
@@ -421,8 +491,40 @@ def download(data,send):
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
+    def setup(self):
+        super().setup()
+        if CLOUD: self.connection.settimeout(30)
+    def end_headers(self):
+        if CLOUD:
+            if self.headers.get('Origin') == CLOUD_ORIGIN:
+                self.send_header('Access-Control-Allow-Origin', CLOUD_ORIGIN)
+                self.send_header('Vary','Origin')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('X-Content-Type-Options','nosniff')
+        super().end_headers()
+
+    def matching_host(self):
+        return self.headers.get('Host','').lower() == HOST
+
+    def do_OPTIONS(self):
+        if not CLOUD or self.path != '/prepare' or not self.matching_host() or self.headers.get('Origin') != CLOUD_ORIGIN or self.headers.get('Access-Control-Request-Method') != 'POST':
+            return self.send_error(403)
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Methods','POST')
+        self.send_header('Access-Control-Allow-Headers','Authorization, Content-Type')
+        self.send_header('Access-Control-Max-Age','600')
+        self.end_headers()
+
     def do_GET(self):
-        if self.headers.get('Host')!=HOST: return self.send_error(403)
+        if CLOUD and self.path == '/health':
+            self.send_response(200)
+            self.send_header('Content-Type','text/plain')
+            self.send_header('Content-Length','2')
+            self.end_headers()
+            self.wfile.write(b'OK')
+            return
+        if not self.matching_host(): return self.send_error(403)
+        if CLOUD and not re.fullmatch(r'/file/[a-f0-9]{40}', self.path): return self.send_error(404)
         if self.path=='/':
             path=ROOT/'index.html'
             name=None
@@ -490,7 +592,12 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(stream,self.wfile)
             self.wfile.flush()
     def do_POST(self):
-        if self.path!='/prepare' or self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('Content-Type')!='application/json': return self.send_error(403)
+        if self.path!='/prepare' or not self.matching_host() or self.headers.get('Origin')!=(CLOUD_ORIGIN if CLOUD else URL) or self.headers.get('Content-Type')!='application/json': return self.send_error(403)
+        if CLOUD:
+            supplied = self.headers.get('Authorization','')
+            if not CLOUD_KEY or not secrets.compare_digest(supplied.encode('utf8'), ('Bearer '+CLOUD_KEY).encode('utf8')):
+                return self.send_error(401, 'Valid access key required.')
+            if not cloud_limit(): return self.send_error(429, 'Too many requests. Wait a minute.')
         try:
             length=int(self.headers.get('Content-Length','0'))
         except ValueError:
@@ -498,10 +605,15 @@ class Handler(BaseHTTPRequestHandler):
         if not 0<length<16000: return self.send_error(400)
         self.send_response(200)
         self.send_header('Content-Type','application/x-ndjson')
+        self.send_header('Cache-Control','no-store')
+        if CLOUD: self.send_header('X-Accel-Buffering','no')
         self.end_headers()
-        def send(obj): self.wfile.write(json.dumps(obj).encode()+b'\n')
-        if not slots.acquire(False): return send(dict(error='Two downloads are running. Please wait.'))
+        def send(obj):
+            self.wfile.write(json.dumps(obj).encode()+b'\n')
+            self.wfile.flush()
+        if not slots.acquire(False): return send(dict(error='A download is already running. Please wait.' if CLOUD else 'Two downloads are running. Please wait.'))
         try: download(json.loads(self.rfile.read(length)),send)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError): pass
         except json.JSONDecodeError: send(dict(error='Invalid request data.'))
         except ValueError as e: send(dict(error=str(e)))
         except Exception: send(dict(error='Processing failed. Check FFmpeg and available disk space.'))
@@ -510,9 +622,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     if 'worker' in sys.argv: worker()
     else:
-        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+        if CLOUD: verify_cloud_config()
+        server=ThreadingHTTPServer(('0.0.0.0' if CLOUD else '127.0.0.1',PORT),Handler)
         print('ReelDrop running at',URL,'— press Ctrl+C to stop.')
-        if '--open' in sys.argv: webbrowser.open(URL)
+        if '--open' in sys.argv and not CLOUD: webbrowser.open(URL)
         try: server.serve_forever()
         except KeyboardInterrupt: pass
         finally:

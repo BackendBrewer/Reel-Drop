@@ -93,6 +93,7 @@ dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);bo
 #adBreak progress{height:9px;display:block;margin:10px 0}
 #adBreak button{margin:10px auto 0;color:var(--muted);padding:9px 14px}
 #adFile{overflow-wrap:anywhere}
+#cloudAccess .field{margin:12px 0}#cloudAccess .row{justify-content:flex-end;margin-top:14px}#cloudAccess .primary{width:auto;height:43px;padding-inline:22px}#cloudNote{margin-top:10px;color:var(--muted);font-size:13px}
 </style>
 </head>
 <body class="dark" id="top">
@@ -124,6 +125,7 @@ dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);bo
 <button id="scan" type="button"><svg viewBox="0 0 24 24"><use href="#lens"/></svg>Scan page for videos</button></div>
 <div id="picker" hidden><small id="count"></small><select id="source" aria-label="Choose a video source"></select></div>
 <section id="summary" aria-live="polite"></section><div id="status" role="status"></div></form>
+<p id="cloudNote" hidden>Private cloud preview &middot; Approved sources only &middot; Maximum 50 MiB per job. The server may take a minute to wake.</p>
 </article>
 <figure><div class="film"><video id="clip" preload="metadata" playsinline muted src="/sunset.mp4" poster="/sunset.webp" aria-label="Afterglow, an illustrated sunset over a mountain lake"></video>
 <span class="stamp">SAMPLE VIDEO</span><span class="duration">0:08</span>
@@ -180,9 +182,45 @@ dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);bo
  <div id="adClock" role="timer"></div>
  <button id="cancelAd" type="button">Cancel download</button>
 </dialog>
+<dialog id="cloudAccess" aria-labelledby="cloudHeading">
+ <h2 id="cloudHeading">Connect to ReelDrop</h2>
+ <p>Enter the private access key from your ReelDrop administrator. Only download videos you own or have permission to save.</p>
+ <label for="cloudKey">Access key</label>
+ <div class="field"><input id="cloudKey" type="password" autocomplete="off" maxlength="256" placeholder="Enter access key"></div>
+ <div class="row"><button type="button" id="cloudCancel">Cancel</button><button type="button" class="primary" id="cloudConnect">Connect</button></div>
+</dialog>
 <script>
+const API_BASE = /* REELDROP_API_BASE */ '';
+const CLOUD_MODE = API_BASE !== '';
+let accessKey='';
 const $=s=>document.querySelector(s),input=$('input'),statusBox=$('#status'),modal=$('#modal'),items=$('#items')
 const film=$('#clip'),play=$('#playClip'),menu=$('#menu')
+if(CLOUD_MODE){
+ document.title='ReelDrop | Online Video Downloader';
+ $('.badge').textContent='Private cloud preview';
+ $('#cloudNote').hidden=false;
+ $('#engineering .split > div > p').textContent='ReelDrop uses a remote Python server to prepare approved videos and sends progress updates to this browser.';
+ $('#help').textContent='About cloud access →';
+ $('#engineering .pipeline li:last-child p').textContent='Your browser downloads the file directly from the processing server using a single-use link. Unused links expire after five minutes.';
+ $('#faq details:last-child p').textContent='The cloud scanner checks approved public pages for embedded video sources. JavaScript-rendered scans are available in the local version only. Download only with permission.';
+ $('.platforms').hidden=true;
+}
+function requestAccess(){
+ if(!CLOUD_MODE || accessKey)return Promise.resolve(true);
+ const dialog=$('#cloudAccess'), field=$('#cloudKey');
+ return new Promise(resolve=>{
+  function finish(accepted){
+   if(accepted&&!field.value.trim()){field.focus();return}
+   if(accepted)accessKey=field.value.trim();
+   field.value='';dialog.oncancel=null;field.onkeydown=null;dialog.close();resolve(accepted);
+  }
+  $('#cloudConnect').onclick=()=>finish(true);
+  $('#cloudCancel').onclick=()=>finish(false);
+  dialog.oncancel=e=>{e.preventDefault();finish(false)};
+  field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();finish(true)}};
+  dialog.showModal();field.focus();
+ });
+}
 function toggleNav(open){
  $('#nav').classList.toggle('open',open)
  menu.setAttribute('aria-expanded',String(open))
@@ -217,6 +255,11 @@ $('#theme').onclick=()=>save('theme',document.body.classList.toggle('dark')?'dar
 function show(title){$('#modal h2').textContent=title;items.replaceChildren();modal.showModal()}
 $('#closeBtn').onclick=()=>modal.close()
 $('#help').onclick=()=>{
+ if(CLOUD_MODE){
+  show('Cloud access');
+  items.textContent='The private cloud preview supports one job at a time, files up to 50 MiB, and static discovery on approved sources. The free server may sleep and need a minute to start. Dynamic page scans are available in the desktop version. Access keys stay in memory and are cleared when this page is reloaded.';
+  const reset=document.createElement('button');reset.textContent='Forget access key';reset.onclick=()=>{accessKey='';modal.close()};items.append(reset);return;
+ }
  show('Run ReelDrop locally')
  items.innerHTML='<p>On Windows, install Python 3.11 or later, FFmpeg and FFprobe. Add them to PATH. Node.js and Edge or Chrome enable dynamic page scans.</p><p>Run Start.cmd and keep the terminal open. Your browser connects to 127.0.0.1 on port 8917. Press Ctrl+C in the terminal to stop.</p><p>Use trusted links and keep this single-user service on your own device.</p>'
 }
@@ -325,12 +368,17 @@ async function prepare(url,preview=false,scan=false){
  if(preparing)return
  if(!picker.hidden&&!source.value){statusBox.textContent='Choose a video first.';source.focus();return}
  preparing=true
+ if(!await requestAccess()){preparing=false;return}
  resetDetails()
  const controls=document.querySelectorAll('form button,input,select,#sample,#scan')
  controls.forEach(b=>b.disabled=true)
  statusBox.textContent=preview?'Reading video details...':'Preparing video...'
  try{
- let response=await fetch('/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,preview,scan,source:source.value,quality:url==='afterglow'?'best':$('select').value})})
+ const headers={'Content-Type':'application/json'};
+ if(CLOUD_MODE)headers.Authorization='Bearer '+accessKey;
+ let response=await fetch(API_BASE+'/prepare',{method:'POST',headers,body:JSON.stringify({url,preview,scan,source:source.value,quality:url==='afterglow'?'best':$('select').value})})
+ if(response.status===401){accessKey='';statusBox.textContent='Access key rejected. Try again with the correct key.';return}
+ if(response.status===429){statusBox.textContent='Too many requests. Wait one minute and try again.';return}
  if(!response.ok)throw Error()
  let pageScan=null
  let reader=response.body.pipeThrough(new TextDecoderStream()).getReader(),buffer=''
@@ -389,7 +437,9 @@ async function prepare(url,preview=false,scan=false){
   statusBox.textContent='Video ready. Your download will start after one short ad.'
   if(!await showAd(r)){statusBox.textContent='Download cancelled.';return}
   const link=document.createElement('a')
-  link.href=r.file
+  if(!/^\/file\/[a-f0-9]{40}$/.test(r.file))throw Error('Invalid file link');
+  link.href=API_BASE+r.file
+  link.rel='noreferrer'
   link.download=r.name
   link.hidden=true
   statusBox.textContent='Download requested for '+r.name+' ('+(r.size/1048576).toFixed(2)+' MB).'
@@ -400,7 +450,7 @@ async function prepare(url,preview=false,scan=false){
   return
  }
  }}
- }catch{statusBox.textContent='Connection interrupted. Make sure ReelDrop is running and try again.'}
+ }catch{statusBox.textContent=CLOUD_MODE?'Could not connect to the processing server. It may be waking up; wait a minute and retry.':'Connection interrupted. Make sure ReelDrop is running and try again.'}
  finally{preparing=false;controls.forEach(b=>b.disabled=false);if(!picker.hidden&&!source.value)source.focus()}
 }
 </script></html>

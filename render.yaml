@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: reeldrop-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: REELDROP_CLOUD
+        value: '1'
+      - key: REELDROP_ACCESS_KEY
+        generateValue: true
+      - key: REELDROP_FRONTEND_ORIGIN
+        sync: false
+      - key: REELDROP_ALLOWED_HOSTS
+        sync: false

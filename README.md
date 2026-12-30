@@ -1,5 +1,7 @@
 # ReelDrop
 
+For the optional private cloud preview via Vercel and Render Free, see [DEPLOYMENT.md](DEPLOYMENT.md). The instructions below describe the original local Windows mode.
+
 Extract the ZIP first. Install.cmd copies the project to %LOCALAPPDATA%\ReelDrop and runs Start.cmd. For portable use, run Start.cmd from this folder. Open http://127.0.0.1:8917/ on this PC. Keep the terminal open during downloads. Press Ctrl+C to stop.
 
 Requires Python 3.11+, FFmpeg and ffprobe on PATH. Start.cmd installs yt-dlp if missing. For extractor updates run python -m pip install -U "yt-dlp[default]" in a terminal. Node.js is used for sites that require JavaScript.
