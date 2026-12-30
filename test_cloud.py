@@ -129,6 +129,15 @@ class CloudTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError,'approved source'):
                 socket.getaddrinfo('unapproved.example.org',443)
 
+    def test_worker_error_diagnostics(self):
+        raw='WARNING: login may help\nERROR: HTTP Error 429\nERROR:\nREELDROP_WORKER_EXCEPTION: DownloadError: ERROR:'
+        self.assertEqual(app.worker_error_detail(raw,1),'HTTP Error 429')
+        raw='REELDROP_BLOCKED_HOST: media.example.net\nERROR:\nREELDROP_WORKER_EXCEPTION: DownloadError: ERROR:'
+        self.assertIn('unapproved media host: media.example.net',app.worker_error_detail(raw,1))
+        raw='ERROR: Unable to read https://media.example.net/video?secret=abc\nERROR:'
+        self.assertNotIn('secret=abc',app.worker_error_detail(raw,1))
+        self.assertIn('exit code 1',app.worker_error_detail('ERROR:',1))
+
     def test_platform_profiles_are_opt_in(self):
         with self.assertRaisesRegex(ValueError,'approved cloud host'):
             app.validate('https://youtu.be/abcdefghijk', entry=True)

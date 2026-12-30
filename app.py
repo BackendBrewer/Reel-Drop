@@ -273,7 +273,12 @@ def poster_data(dl, src):
 def guard_network():
     resolve = socket.getaddrinfo
     def public_only(*args,**kw):
-        if CLOUD and not allowed_host(args[0] if args else kw.get('host')):
+        host = args[0] if args else kw.get('host')
+        if CLOUD and not allowed_host(host):
+            # Record just a DNS name, never a request URL, query or credential.
+            clean = str(host or '').lower().rstrip('.')
+            if re.fullmatch(r'[a-z0-9.-]{1,253}',clean):
+                print('REELDROP_BLOCKED_HOST: '+clean,file=sys.stderr,flush=True)
             raise OSError('Only approved source hosts are allowed')
         rows = resolve(*args,**kw)
         for row in rows:
@@ -492,6 +497,24 @@ def video_extension(path):
             if container in extensions: return extensions[container]
     raise ValueError('No readable video found. Try a public video page or direct video link.')
 
+def worker_error_detail(raw, returncode):
+    """Select a real error, ignoring empty ERROR lines and unrelated warnings."""
+    raw = re.sub(r'\x1b\[[0-9;]*m', '', raw.rsplit('Checking embedded sources',1)[-1])
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    def meaningful(line):
+        return line.strip(' :').lower() not in ('','error','downloaderror: error','downloaderror')
+    errors = [line[6:].strip() for line in lines if line.startswith('ERROR:') and meaningful(line[6:])]
+    exceptions = [line.split(': ',1)[1] for line in lines if line.startswith('REELDROP_WORKER_EXCEPTION: ')]
+    useful = [line for line in exceptions if meaningful(line)]
+    blocked = [line.split(': ',1)[1] for line in lines if re.fullmatch(r'REELDROP_BLOCKED_HOST: [a-z0-9.-]{1,253}',line)]
+    detail = (errors or useful or [''])[-1]
+    if blocked and (not detail or any(x in detail.lower() for x in ('approved source','name resolution','getaddrinfo','unable to download','downloaderror:'))):
+        return 'The source requested an unapproved media host: '+blocked[-1]+'. Review this host before allowing it.'
+    if not detail:
+        detail = 'The processing worker stopped without a detailed error (exit code '+str(returncode)+'). The source may be unavailable or unsupported.'
+    # Source URLs can include signed parameters. Never return them in errors.
+    return re.sub(r'https?://[^\s]+', '[link]', detail, flags=re.I)[:320]
+
 def download(data,send):
     if not isinstance(data,dict):
         raise ValueError('Expected a video link and quality.')
@@ -568,10 +591,9 @@ def download(data,send):
                         if proc.poll() is None: stop_worker(proc)
             if proc.returncode:
                 raw=(directory/'errors.log').read_text(encoding='utf8',errors='replace')
-                raw=raw.rsplit('Checking embedded sources',1)[-1]
-                lines=[line for line in raw.splitlines() if line.startswith('ERROR:')]
-                detail=lines[-1] if lines else (raw.strip().splitlines() or ['Worker exited without a message.'])[-1]
-                detail=re.sub(r'https?://[^ ]+', '[link]', detail, flags=re.I)[:320]
+                detail=worker_error_detail(raw, proc.returncode)
+                if CLOUD:
+                    print('ReelDrop worker: '+detail,file=sys.stderr,flush=True)
                 log=detail.lower()
                 if 'winerror 10013' in log: raise ValueError('Windows blocked the outbound connection (10013). If using a restricted preview, launch Start.cmd from File Explorer on your PC and retry.')
                 if 'private network' in log: raise ValueError('Only public links are supported.')
@@ -789,7 +811,19 @@ class Handler(BaseHTTPRequestHandler):
         finally: slots.release()
 
 if __name__=='__main__':
-    if 'worker' in sys.argv: worker()
+    if 'worker' in sys.argv:
+        try:
+            worker()
+        except Exception as error:
+            # Some yt-dlp failures report only an empty ERROR: line. Preserve
+            # the exception type and any underlying cause for the parent.
+            cause = error.__cause__ or error.__context__
+            if cause is None and isinstance(getattr(error,'exc_info',None),tuple):
+                cause = error.exc_info[1]
+            if cause is not None and cause is not error:
+                print('REELDROP_WORKER_EXCEPTION: '+type(cause).__name__+': '+str(cause),file=sys.stderr,flush=True)
+            print('REELDROP_WORKER_EXCEPTION: '+type(error).__name__+': '+str(error),file=sys.stderr,flush=True)
+            raise SystemExit(1)
     else:
         if CLOUD: verify_cloud_config()
         server=ThreadingHTTPServer(('0.0.0.0' if CLOUD else '127.0.0.1',PORT),Handler)
