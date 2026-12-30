@@ -14,3 +14,5 @@ services:
         sync: false
       - key: REELDROP_ALLOWED_HOSTS
         sync: false
+      - key: REELDROP_ENABLED_PLATFORMS
+        sync: false

@@ -17,7 +17,7 @@ DEMO = {'url':'afterglow', 'quality':'best'}
 class CloudTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.multiple(app, CLOUD=True, HOST=HOST, CLOUD_ORIGIN=ORIGIN,
-            CLOUD_KEY=KEY, CLOUD_HOSTS=('video.example.com','*.media.example.com'),
+            CLOUD_KEY=KEY, CLOUD_HOSTS=('video.example.com','*.media.example.com'), CLOUD_PLATFORMS=(),
             slots=threading.BoundedSemaphore(1), request_times=[]))
         self.server = app.ThreadingHTTPServer(('127.0.0.1',0), app.Handler)
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
@@ -81,9 +81,34 @@ class CloudTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError,'approved source'):
                 socket.getaddrinfo('unapproved.example.org',443)
 
+    def test_platform_profiles_are_opt_in(self):
+        with self.assertRaisesRegex(ValueError,'approved cloud host'):
+            app.validate('https://youtu.be/abcdefghijk', entry=True)
+        with patch.object(app,'CLOUD_PLATFORMS',('youtube',)):
+            self.assertEqual(app.validate('https://youtu.be/abcdefghijk', entry=True),
+                             'https://www.youtube.com/watch?v=abcdefghijk')
+            self.assertTrue(app.allowed_host('r1.example.googlevideo.com'))
+            self.assertFalse(app.allowed_host('r1.example.googlevideo.com', entry=True))
+            self.assertFalse(app.allowed_host('music.youtube.com', entry=True))
+            self.assertFalse(app.allowed_host('youtube.com.evil.example'))
+            self.assertFalse(app.allowed_host('www.instagram.com'))
+        with patch.object(app,'CLOUD_PLATFORMS',('instagram','facebook')):
+            self.assertEqual(app.validate('https://www.instagram.com/reel/example/', entry=True),
+                             'https://www.instagram.com/reel/example/')
+            self.assertEqual(app.validate('https://fb.watch/example/', entry=True),
+                             'https://fb.watch/example/')
+            self.assertTrue(app.allowed_host('video.xx.fbcdn.net'))
+            self.assertTrue(app.allowed_host('scontent.cdninstagram.com'))
+            self.assertFalse(app.allowed_host('video.xx.fbcdn.net', entry=True))
+            self.assertFalse(app.allowed_host('facebook.com.evil.example'))
+            self.assertFalse(app.allowed_host('accounts.google.com'))
+            self.assertTrue(app.allowed_host('video.example.com', entry=True))
+
     def test_cloud_config(self):
         app.verify_cloud_config()
         with patch.object(app,'CLOUD_KEY','short'):
+            with self.assertRaises(SystemExit): app.verify_cloud_config()
+        with patch.object(app,'CLOUD_PLATFORMS',('youtube','unknown')):
             with self.assertRaises(SystemExit): app.verify_cloud_config()
 
     def test_media_tool(self):

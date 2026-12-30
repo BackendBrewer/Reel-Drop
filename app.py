@@ -17,6 +17,24 @@ URL = 'https://' + HOST if CLOUD else 'http://' + HOST
 CLOUD_ORIGIN = os.environ.get('REELDROP_FRONTEND_ORIGIN', '').rstrip('/')
 CLOUD_KEY = os.environ.get('REELDROP_ACCESS_KEY', '')
 CLOUD_HOSTS = tuple(h.strip().lower().rstrip('.') for h in os.environ.get('REELDROP_ALLOWED_HOSTS','').split(',') if h.strip())
+CLOUD_PLATFORMS = tuple(p.strip().lower() for p in os.environ.get('REELDROP_ENABLED_PLATFORMS','').split(',') if p.strip())
+# Optional profiles for authorized, single-video requests. CDN and API hosts
+# are usable by the worker, but are not accepted as user-submitted URLs unless
+# separately approved by the administrator. Never allow all Google/Meta hosts.
+PLATFORM_HOSTS = {
+    'youtube': (
+        ('youtube.com','www.youtube.com','m.youtube.com','youtu.be','www.youtu.be'),
+        ('youtubei.googleapis.com','www.youtube-nocookie.com','googlevideo.com','*.googlevideo.com','ytimg.com','*.ytimg.com'),
+    ),
+    'instagram': (
+        ('instagram.com','www.instagram.com','m.instagram.com','instagr.am','www.instagr.am'),
+        ('cdninstagram.com','*.cdninstagram.com','fbcdn.net','*.fbcdn.net'),
+    ),
+    'facebook': (
+        ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com','web.facebook.com','fb.watch','www.fb.watch'),
+        ('graph.facebook.com','fbcdn.net','*.fbcdn.net'),
+    ),
+}
 CLOUD_MAX_BYTES = 50 * 1024**2
 CLOUD_TIMEOUT = 180
 CLOUD_EXPIRY = 300
@@ -25,18 +43,29 @@ files = {}
 lock = threading.Lock()
 request_times = []
 
-def allowed_host(host):
+def host_matches(host, hosts):
     host = str(host or '').lower().rstrip('.')
-    return any(host == item or (item.startswith('*.') and host.endswith(item[1:]) and host != item[2:]) for item in CLOUD_HOSTS)
+    return any(host == item or (item.startswith('*.') and host.endswith(item[1:]) and host != item[2:]) for item in hosts)
+
+def allowed_host(host, *, entry=False):
+    if host_matches(host, CLOUD_HOSTS):
+        return True
+    for platform in CLOUD_PLATFORMS:
+        pages, services = PLATFORM_HOSTS.get(platform, ((),()))
+        if host_matches(host, pages) or (not entry and host_matches(host, services)):
+            return True
+    return False
 
 def verify_cloud_config():
     if not re.fullmatch(r'[a-z0-9.-]+', HOST) or '.' not in HOST:
-        raise SystemExit('Set REELDROP_PUBLIC_HOST to the Render hostname.')
+        raise SystemExit('Set REELDROP_PUBLIC_HOST to the backend hostname.')
     origin = urlsplit(CLOUD_ORIGIN)
     if origin.scheme != 'https' or not origin.hostname or origin.netloc != origin.hostname or origin.path or origin.query or origin.fragment:
         raise SystemExit('Set REELDROP_FRONTEND_ORIGIN to the exact HTTPS Vercel origin (no path).')
     if len(CLOUD_KEY) < 32 or not CLOUD_KEY.isascii() or any(c.isspace() for c in CLOUD_KEY):
         raise SystemExit('Set REELDROP_ACCESS_KEY to a random, private key of at least 32 characters.')
+    if any(platform not in PLATFORM_HOSTS for platform in CLOUD_PLATFORMS):
+        raise SystemExit('REELDROP_ENABLED_PLATFORMS supports youtube,instagram,facebook only.')
     for host in CLOUD_HOSTS:
         if not re.fullmatch(r'(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*', host):
             raise SystemExit('REELDROP_ALLOWED_HOSTS must contain valid domain names.')
@@ -69,7 +98,7 @@ def cached_details(key):
             return entry[1]
         recent_details.pop(key, None)
 
-def validate(url):
+def validate(url, *, entry=False):
     if not isinstance(url,str) or len(url)>8192 or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',url):
         raise ValueError('Paste one public video link.')
     url=url.strip()
@@ -101,8 +130,8 @@ def validate(url):
         raise ValueError("Paste a public HTTP or HTTPS video link.")
     if len(url)>8192 or any(c.isspace() for c in url) or '\\' in url:
         raise ValueError("Check your link for spaces or invalid characters.")
-    if CLOUD and not allowed_host(u.hostname):
-        raise ValueError('This source is not on the approved cloud host list.')
+    if CLOUD and not allowed_host(u.hostname, entry=entry):
+        raise ValueError('This source is not on the approved cloud host list. Ask your ReelDrop administrator to enable an authorized source.')
     if u.hostname in ('youtu.be','www.youtu.be') and re.fullmatch(r'/[a-zA-Z0-9_-]{11}/?', u.path):
         return 'https://www.youtube.com/watch?v=' + u.path.strip('/')
     if u.hostname in ('youtube.com','www.youtube.com','m.youtube.com','music.youtube.com') and u.path.rstrip('/') in ('/playlist','/watch'):
@@ -195,6 +224,14 @@ def public_youtube_details(dl, url):
 def worker():
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError
+    if CLOUD:
+        # Only Python-networked handlers: native curl can resolve names without
+        # passing through guard_network() and would bypass its IP checks.
+        class GuardedYoutubeDL(YoutubeDL):
+            def build_request_director(self, handlers, preferences=None):
+                return super().build_request_director(
+                    [handler for handler in handlers if handler.RH_KEY in ('Urllib','Requests')], preferences)
+        YoutubeDL = GuardedYoutubeDL
     data=json.load(sys.stdin)
     guard_network()
     if CLOUD and sys.platform.startswith('linux'):
@@ -371,7 +408,7 @@ def download(data,send):
         raise ValueError('Video URL is required.')
     local = {'sample':('sample.mp4','ReelDrop sample',360,3),
              'afterglow':('sunset.mp4','Afterglow',540,8)}.get(url) if isinstance(url,str) else None
-    if not local: data['url']=validate(url)
+    if not local: data['url']=validate(url, entry=True)
     if data.get('quality') not in ('best','1080','720','480'): raise ValueError('Choose a valid quality.')
     data.pop('_selected',None)
     if data.get('source'):

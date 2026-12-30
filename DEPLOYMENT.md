@@ -7,6 +7,7 @@ This is a private, limited cloud preview for authorized video downloads. The loc
 - One processing job at a time and eight authenticated prepare requests per minute globally. Up to three prepared, unclaimed files; each link is single-use and expires after five minutes.
 - Final files cannot exceed 50 MiB. Individual worker files are capped on Linux too; track merging may briefly need more total disk space. The worker has a three-minute processing timeout.
 - Only administrator-approved source domains (including required CDN domains) and public IP addresses are allowed. No external domains are approved by default. Use only trusted, authorized sources.
+- For a private application permitted by its host, the optional `REELDROP_ENABLED_PLATFORMS` setting recognizes `youtube`, `instagram`, and `facebook` (comma-separated). Each profile allows its known page hosts and required media CDN/API hosts for the worker. CDN hosts are not direct entry points by default. Only request videos you own or have explicit permission to download; do not use it to fetch protected music or content restricted by the source's access rules. Support remains best-effort, not guaranteed for every post or link. Login, DRM, live streams and bypassing site restrictions are unsupported.
 - Cloud browser rendering is disabled because of Render Free's memory constraint. Static page discovery and supported native HTTP/HLS/DASH streams remain available. The original local mode retains Playwright. Some sources may reject cloud IPs, require sign-in, or use unsupported formats.
 - Render Free may sleep after inactivity, restart, or suspend services with excessive traffic. Do not use this preview for an anonymous public multi-user downloader. It is not production-hardened or guaranteed always-on.
 
@@ -45,3 +46,9 @@ node build.mjs
 The cloud tests use loopback fixtures only and test the cloud access key, CORS, file delivery, source allowlist, private-address blocking, rate limits and media tool arguments. Docker and the deployed HTTPS service must still be verified independently.
 
 To run the original Windows downloader, leave `REELDROP_CLOUD` unset and continue using `Start.cmd`. The original `index.html` uses same-origin requests and never asks for a cloud key.
+
+## Uppcoder Spark preview
+
+For the Python development environment, the observed `/app/` route forwards to port 8000. Set `PORT=8000`, the exact backend hostname (no scheme or path), and the Vercel frontend origin. Vercel's `REELDROP_API_URL` includes `/app`, while `REELDROP_PUBLIC_HOST` does not. Keep the access key outside the repository and the guarded FFmpeg/FFprobe wrappers outside the Pixi binary directory. Launch the backend with the `python-dev` Pixi environment. If using the YouTube profile on a permitted workload, a supported Node.js runtime must also be available in that environment. The bundled samples need no external network access.
+
+Ask Uppcoder to confirm this authorized-video processing workload is permitted under its free plan, and ask for the supported persistent startup method for a bare Python app before enabling external platform profiles. Do not run an anonymous downloader, relay or workaround to the account's resource limits. A manual background process is not guaranteed to survive container restarts. Profiles default to disabled; keep them disabled until the host has confirmed your intended use.
