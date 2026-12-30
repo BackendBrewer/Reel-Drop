@@ -4,6 +4,9 @@ import json
 import socket
 import threading
 import unittest
+import tempfile
+import time
+from pathlib import Path
 from unittest.mock import patch
 
 import app
@@ -16,9 +19,11 @@ DEMO = {'url':'afterglow', 'quality':'best'}
 
 class CloudTests(unittest.TestCase):
     def setUp(self):
+        session_folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.multiple(app, CLOUD=True, HOST=HOST, CLOUD_ORIGIN=ORIGIN,
             CLOUD_KEY=KEY, CLOUD_HOSTS=('video.example.com','*.media.example.com'), CLOUD_PLATFORMS=(),
-            slots=threading.BoundedSemaphore(1), request_times=[]))
+            slots=threading.BoundedSemaphore(1), request_times=[], auth_times=[],
+            SESSION_DB=Path(session_folder)/'sessions.sqlite3'))
         self.server = app.ThreadingHTTPServer(('127.0.0.1',0), app.Handler)
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -36,6 +41,7 @@ class CloudTests(unittest.TestCase):
             body=response.read()
             self.assertEqual(response.status,status, body[:200])
             self.assertEqual(response.getheader('Access-Control-Allow-Origin'),ORIGIN if origin==ORIGIN else None)
+            self.assertEqual(response.getheader('Access-Control-Allow-Credentials'),'true' if origin==ORIGIN else None)
             return body,dict(response.getheaders())
         finally: conn.close()
 
@@ -62,6 +68,48 @@ class CloudTests(unittest.TestCase):
         with patch.object(app,'CLOUD_MAX_BYTES',1):
             body,_=self.request('POST','/prepare',DEMO)
             self.assertIn('file limit',json.loads(body.splitlines()[-1])['error'])
+
+    def test_secure_remembered_session(self):
+        self.request('GET','/session',key=None,status=401)
+        self.request('OPTIONS','/session',key=None,status=204,**{'Access-Control-Request-Method':'POST'})
+        self.request('OPTIONS','/session/logout',key=None,status=204,**{'Access-Control-Request-Method':'POST'})
+        self.request('POST','/session',{},key='wrong',status=401)
+        self.request('POST','/session',{},origin='https://evil.example',status=403)
+        body,headers=self.request('POST','/session',{'remember':True},status=204)
+        self.assertEqual(body,b'')
+        self.assertEqual(headers['Cache-Control'],'no-store')
+        cookie=headers['Set-Cookie']
+        for attr in ('Secure','HttpOnly','SameSite=None','Partitioned','Path=/','Max-Age=604800'):
+            self.assertIn(attr,cookie)
+        pair=cookie.split(';',1)[0]
+        self.assertTrue(pair.startswith('__Host-reeldrop_session='))
+        token=pair.split('=',1)[1]
+        self.assertNotEqual(token,KEY)
+        with app.session_db() as db:
+            row=db.execute('SELECT token_hash,key_hash,expires FROM sessions').fetchone()
+        self.assertEqual(row[0],app.session_digest(token))
+        self.assertEqual(row[1],app.session_digest(KEY))
+        self.assertGreater(row[2],time.time()+app.SESSION_TTL-10)
+        self.request('GET','/session',key=None,**{'Cookie':pair},status=204)
+        self.request('GET','/session',key=None,origin=None,**{'Cookie':pair},status=403)
+        self.request('POST','/prepare',dict(DEMO,preview=True),key=None,**{'Cookie':pair})
+        self.request('POST','/prepare',DEMO,key=None,origin='https://evil.example',**{'Cookie':pair},status=403)
+        with patch.object(app,'CLOUD_KEY','rotated-key-'*4):
+            self.request('GET','/session',key=None,**{'Cookie':pair},status=401)
+        _,headers=self.request('POST','/session/logout',{},key=None,**{'Cookie':pair},status=204)
+        self.assertIn('Max-Age=0',headers['Set-Cookie'])
+        self.request('GET','/session',key=None,**{'Cookie':pair},status=401)
+        self.request('POST','/prepare',DEMO,key=None,**{'Cookie':pair},status=401)
+
+    def test_expired_session_and_sign_in_limit(self):
+        _,headers=self.request('POST','/session',{'remember':False},status=204)
+        self.assertNotIn('Max-Age',headers['Set-Cookie'])
+        pair=headers['Set-Cookie'].split(';',1)[0]
+        with app.session_db() as db:
+            db.execute('UPDATE sessions SET expires=0')
+        self.request('GET','/session',key=None,**{'Cookie':pair},status=401)
+        for _ in range(11): self.request('POST','/session',{},key='wrong',status=401)
+        self.request('POST','/session',{},status=429)
 
     def test_limits_and_approved_sources(self):
         body,_=self.request('POST','/prepare',dict(DEMO,url='https://unapproved.example.org/a.mp4'))

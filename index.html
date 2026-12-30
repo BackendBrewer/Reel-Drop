@@ -94,6 +94,7 @@ dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);bo
 #adBreak button{margin:10px auto 0;color:var(--muted);padding:9px 14px}
 #adFile{overflow-wrap:anywhere}
 #cloudAccess .field{margin:12px 0}#cloudAccess .row{justify-content:flex-end;margin-top:14px}#cloudAccess .primary{width:auto;height:43px;padding-inline:22px}#cloudNote{margin-top:10px;color:var(--muted);font-size:13px}
+#cloudAccess .remember{display:flex;align-items:flex-start;gap:9px;font-size:13px;color:var(--muted);line-height:1.5}#cloudAccess .remember input{width:auto;accent-color:var(--blue);margin-top:3px}#cloudAccessError{font-size:13px;color:var(--muted);margin-top:8px;min-height:1em}
 </style>
 </head>
 <body class="dark" id="top">
@@ -187,12 +188,14 @@ dialog{color:var(--fg);background:var(--paper);border:1px solid var(--border);bo
  <p>Enter the private access key from your ReelDrop administrator. Only download videos you own or have permission to save.</p>
  <label for="cloudKey">Access key</label>
  <div class="field"><input id="cloudKey" type="password" autocomplete="off" maxlength="256" placeholder="Enter access key"></div>
+ <label class="remember"><input id="cloudRemember" type="checkbox"> Keep me signed in for 7 days on this trusted device</label>
+ <p id="cloudAccessError" role="alert" aria-live="polite"></p>
  <div class="row"><button type="button" id="cloudCancel">Cancel</button><button type="button" class="primary" id="cloudConnect">Connect</button></div>
 </dialog>
 <script>
 const API_BASE = /* REELDROP_API_BASE */ '';
 const CLOUD_MODE = API_BASE !== '';
-let accessKey='';
+let cloudConnected=false;
 const $=s=>document.querySelector(s),input=$('input'),statusBox=$('#status'),modal=$('#modal'),items=$('#items')
 const film=$('#clip'),play=$('#playClip'),menu=$('#menu')
 if(CLOUD_MODE){
@@ -205,19 +208,44 @@ if(CLOUD_MODE){
  $('#faq details:last-child p').textContent='The cloud scanner checks approved public pages for embedded video sources. JavaScript-rendered scans are available in the local version only. Download only with permission.';
  $('.platforms').hidden=true;
 }
-function requestAccess(){
- if(!CLOUD_MODE || accessKey)return Promise.resolve(true);
- const dialog=$('#cloudAccess'), field=$('#cloudKey');
+async function sessionStatus(){
+ const response=await fetch(API_BASE+'/session',{credentials:'include',cache:'no-store'});
+ if(response.status===204)return true;
+ if(response.status===401)return false;
+ throw Error('Session service unavailable');
+}
+async function requestAccess(){
+ if(!CLOUD_MODE || cloudConnected)return true;
+ try{if(await sessionStatus()){cloudConnected=true;return true}}
+ catch{statusBox.textContent='Could not connect to the secure session service. Check the backend and retry.';return false}
+ const dialog=$('#cloudAccess'), field=$('#cloudKey'), remember=$('#cloudRemember'), error=$('#cloudAccessError'), connect=$('#cloudConnect'), cancel=$('#cloudCancel');
+ error.textContent='';remember.checked=false;
  return new Promise(resolve=>{
+  let connecting=false;
   function finish(accepted){
-   if(accepted&&!field.value.trim()){field.focus();return}
-   if(accepted)accessKey=field.value.trim();
+   cloudConnected=accepted;
    field.value='';dialog.oncancel=null;field.onkeydown=null;dialog.close();resolve(accepted);
   }
-  $('#cloudConnect').onclick=()=>finish(true);
-  $('#cloudCancel').onclick=()=>finish(false);
-  dialog.oncancel=e=>{e.preventDefault();finish(false)};
-  field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();finish(true)}};
+  async function signIn(){
+   if(connecting)return;
+   const key=field.value.trim();
+   if(!key){field.focus();return}
+   connecting=true;connect.disabled=true;cancel.disabled=true;field.disabled=true;remember.disabled=true;error.textContent='Connecting securely...';
+   try{
+    const response=await fetch(API_BASE+'/session',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:JSON.stringify({remember:remember.checked})});
+    field.value='';
+    if(response.status===401){error.textContent='Access key rejected. Check your key and try again.';return}
+    if(response.status===429){error.textContent='Too many attempts. Wait a minute and try again.';return}
+    if(response.status!==204)throw Error('Login failed');
+    if(!await sessionStatus()){error.textContent='This browser did not retain the secure cookie. Allow partitioned cookies for ReelDrop and try again.';return}
+    finish(true);
+   }catch{field.value='';error.textContent='Could not connect to the secure session service. Try again.'}
+   finally{connecting=false;connect.disabled=false;cancel.disabled=false;field.disabled=false;remember.disabled=false}
+  }
+  connect.onclick=signIn;
+  cancel.onclick=()=>{if(!connecting)finish(false)};
+  dialog.oncancel=e=>{e.preventDefault();if(!connecting)finish(false)};
+  field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();signIn()}};
   dialog.showModal();field.focus();
  });
 }
@@ -257,8 +285,15 @@ $('#closeBtn').onclick=()=>modal.close()
 $('#help').onclick=()=>{
  if(CLOUD_MODE){
   show('Cloud access');
-  items.textContent='The private cloud preview supports one job at a time, files up to 50 MiB, and static discovery on approved sources. The free server may sleep and need a minute to start. Dynamic page scans are available in the desktop version. Access keys stay in memory and are cleared when this page is reloaded.';
-  const reset=document.createElement('button');reset.textContent='Forget access key';reset.onclick=()=>{accessKey='';modal.close()};items.append(reset);return;
+  items.textContent='The private cloud preview supports one job at a time, files up to 50 MiB, and static discovery on approved sources. Your access key is exchanged for a secure browser session and is never saved in browser storage. Sign in again after the session expires, or choose Keep me signed in for 7 days on a trusted device.';
+  const reset=document.createElement('button');reset.textContent='Sign out of ReelDrop';reset.onclick=async()=>{
+   reset.disabled=true;
+   try{
+    const response=await fetch(API_BASE+'/session/logout',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(response.status!==204)throw Error('Sign-out failed');
+    cloudConnected=false;modal.close();statusBox.textContent='Signed out.';
+   }catch{reset.textContent='Sign-out failed — retry';reset.disabled=false}
+  };items.append(reset);return;
  }
  show('Run ReelDrop locally')
  items.innerHTML='<p>On Windows, install Python 3.11 or later, FFmpeg and FFprobe. Add them to PATH. Node.js and Edge or Chrome enable dynamic page scans.</p><p>Run Start.cmd and keep the terminal open. Your browser connects to 127.0.0.1 on port 8917. Press Ctrl+C in the terminal to stop.</p><p>Use trusted links and keep this single-user service on your own device.</p>'
@@ -375,9 +410,8 @@ async function prepare(url,preview=false,scan=false){
  statusBox.textContent=preview?'Reading video details...':'Preparing video...'
  try{
  const headers={'Content-Type':'application/json'};
- if(CLOUD_MODE)headers.Authorization='Bearer '+accessKey;
- let response=await fetch(API_BASE+'/prepare',{method:'POST',headers,body:JSON.stringify({url,preview,scan,source:source.value,quality:url==='afterglow'?'best':$('select').value})})
- if(response.status===401){accessKey='';statusBox.textContent='Access key rejected. Try again with the correct key.';return}
+ let response=await fetch(API_BASE+'/prepare',{method:'POST',credentials:CLOUD_MODE?'include':'same-origin',headers,body:JSON.stringify({url,preview,scan,source:source.value,quality:url==='afterglow'?'best':$('select').value})})
+ if(response.status===401){cloudConnected=false;statusBox.textContent='Your secure session has expired. Try again to sign in.';return}
  if(response.status===429){statusBox.textContent='Too many requests. Wait one minute and try again.';return}
  if(!response.ok)throw Error()
  let pageScan=null

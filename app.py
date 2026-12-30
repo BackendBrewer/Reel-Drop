@@ -8,6 +8,9 @@ import re
 from ipaddress import ip_address
 import socket
 from hashlib import sha256
+import sqlite3
+from contextlib import contextmanager
+from http.cookies import SimpleCookie, CookieError
 
 ROOT = Path(__file__).resolve().parent
 CLOUD = os.environ.get('REELDROP_CLOUD') == '1'
@@ -42,6 +45,90 @@ slots = threading.BoundedSemaphore(1 if CLOUD else 2)
 files = {}
 lock = threading.Lock()
 request_times = []
+auth_times = []
+SESSION_DB = Path(os.environ.get('REELDROP_SESSION_DB', str(Path.home()/'.config'/'reeldrop'/'sessions.sqlite3')))
+SESSION_COOKIE = '__Host-reeldrop_session'
+SESSION_TTL = 7 * 24 * 3600
+TAB_SESSION_TTL = 24 * 3600
+
+@contextmanager
+def session_db():
+    # Only opaque token hashes are persisted, never the access key or session token.
+    SESSION_DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        fd = os.open(SESSION_DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+    except FileExistsError:
+        pass
+    if os.name == 'posix':
+        SESSION_DB.chmod(0o600)
+    conn = sqlite3.connect(SESSION_DB, timeout=5)
+    try:
+        with conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, key_hash TEXT NOT NULL, expires INTEGER NOT NULL)')
+            yield conn
+    finally:
+        conn.close()
+
+def session_digest(value):
+    return sha256(value.encode()).hexdigest()
+
+def session_from_cookie(header):
+    try:
+        cookies = SimpleCookie()
+        cookies.load(header)
+        token = cookies[SESSION_COOKIE].value
+        if re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+            return token
+    except (CookieError, KeyError, ValueError):
+        pass
+    return None
+
+def valid_key(header):
+    return bool(CLOUD_KEY) and secrets.compare_digest(header.encode('utf8'), ('Bearer '+CLOUD_KEY).encode('utf8'))
+
+def valid_session(token):
+    if not token or not CLOUD_KEY:
+        return False
+    with session_db() as db:
+        return db.execute('SELECT 1 FROM sessions WHERE token_hash=? AND key_hash=? AND expires>?',
+                          (session_digest(token), session_digest(CLOUD_KEY), int(time.time()))).fetchone() is not None
+
+def issue_session(remember, old_token=None):
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    key_hash = session_digest(CLOUD_KEY)
+    ttl = SESSION_TTL if remember else TAB_SESSION_TTL
+    with session_db() as db:
+        db.execute('DELETE FROM sessions WHERE expires<=? OR key_hash!=?', (now, key_hash))
+        if old_token:
+            db.execute('DELETE FROM sessions WHERE token_hash=?', (session_digest(old_token),))
+        # Keep storage bounded even if an administrator creates many sessions.
+        db.execute('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 15)')
+        db.execute('INSERT INTO sessions VALUES (?, ?, ?)', (session_digest(token), key_hash, now+ttl))
+    return token
+
+def revoke_session(token):
+    if token:
+        with session_db() as db:
+            db.execute('DELETE FROM sessions WHERE token_hash=?', (session_digest(token),))
+
+def session_cookie(token, remember=False, clear=False):
+    # The API and Vercel frontend are on different HTTPS sites, so the cookie
+    # uses CHIPS and explicit Origin/Host checks instead of SameSite=Strict.
+    cookie = f'{SESSION_COOKIE}={token or ""}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned'
+    if remember or clear:
+        cookie += f'; Max-Age={0 if clear else SESSION_TTL}'
+    return cookie
+
+def auth_limit():
+    now = time.monotonic()
+    with lock:
+        auth_times[:] = [t for t in auth_times if now-t < 60]
+        if len(auth_times) >= 12:
+            return False
+        auth_times.append(now)
+        return True
 
 def host_matches(host, hosts):
     host = str(host or '').lower().rstrip('.')
@@ -499,6 +586,8 @@ def download(data,send):
                 ]:
                     if key in log: raise ValueError(reason)
                 if re.search(r'\b(?:sign in|log in|login required|login is required|requires login)\b', log):
+                    if CLOUD:
+                        raise ValueError('The source requires sign-in or verification for cloud requests, even if the video is public. ReelDrop cannot bypass this. Try an authorized direct video link or download from the source itself.')
                     if preview:
                         raise ValueError('The site requested verification for video details. If Download video works, check details again afterwards.')
                     raise ValueError('This site requires sign-in or verification. Try a public video.')
@@ -535,7 +624,10 @@ class Handler(BaseHTTPRequestHandler):
         if CLOUD:
             if self.headers.get('Origin') == CLOUD_ORIGIN:
                 self.send_header('Access-Control-Allow-Origin', CLOUD_ORIGIN)
+                self.send_header('Access-Control-Allow-Credentials', 'true')
                 self.send_header('Vary','Origin')
+            if self.path in ('/session','/session/logout'):
+                self.send_header('Cache-Control','no-store')
             self.send_header('Referrer-Policy','no-referrer')
             self.send_header('X-Content-Type-Options','nosniff')
         super().end_headers()
@@ -543,8 +635,17 @@ class Handler(BaseHTTPRequestHandler):
     def matching_host(self):
         return self.headers.get('Host','').lower() == HOST
 
+    def session_token(self):
+        return session_from_cookie(self.headers.get('Cookie',''))
+
+    def session_response(self, cookie=None):
+        self.send_response(204)
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
+        self.end_headers()
+
     def do_OPTIONS(self):
-        if not CLOUD or self.path != '/prepare' or not self.matching_host() or self.headers.get('Origin') != CLOUD_ORIGIN or self.headers.get('Access-Control-Request-Method') != 'POST':
+        if not CLOUD or self.path not in ('/prepare','/session','/session/logout') or not self.matching_host() or self.headers.get('Origin') != CLOUD_ORIGIN or self.headers.get('Access-Control-Request-Method') != 'POST':
             return self.send_error(403)
         self.send_response(204)
         self.send_header('Access-Control-Allow-Methods','POST')
@@ -561,6 +662,15 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b'OK')
             return
         if not self.matching_host(): return self.send_error(403)
+        if CLOUD and self.path == '/session':
+            if self.headers.get('Origin') != CLOUD_ORIGIN:
+                return self.send_error(403)
+            try:
+                if valid_session(self.session_token()):
+                    return self.session_response()
+            except (OSError, sqlite3.Error):
+                return self.send_error(503, 'Session service unavailable.')
+            return self.send_error(401, 'Session expired or missing.')
         if CLOUD and not re.fullmatch(r'/file/[a-f0-9]{40}', self.path): return self.send_error(404)
         if self.path=='/':
             path=ROOT/'index.html'
@@ -629,17 +739,34 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(stream,self.wfile)
             self.wfile.flush()
     def do_POST(self):
-        if self.path!='/prepare' or not self.matching_host() or self.headers.get('Origin')!=(CLOUD_ORIGIN if CLOUD else URL) or self.headers.get('Content-Type')!='application/json': return self.send_error(403)
-        if CLOUD:
-            supplied = self.headers.get('Authorization','')
-            if not CLOUD_KEY or not secrets.compare_digest(supplied.encode('utf8'), ('Bearer '+CLOUD_KEY).encode('utf8')):
-                return self.send_error(401, 'Valid access key required.')
-            if not cloud_limit(): return self.send_error(429, 'Too many requests. Wait a minute.')
+        if self.path not in (('/prepare','/session','/session/logout') if CLOUD else ('/prepare',)) or not self.matching_host() or self.headers.get('Origin')!=(CLOUD_ORIGIN if CLOUD else URL) or self.headers.get('Content-Type')!='application/json': return self.send_error(403)
         try:
             length=int(self.headers.get('Content-Length','0'))
         except ValueError:
             return self.send_error(400)
         if not 0<length<16000: return self.send_error(400)
+        if CLOUD:
+            supplied = self.headers.get('Authorization','')
+            try:
+                if self.path in ('/session','/session/logout'):
+                    if length > 512: return self.send_error(400)
+                    try: payload = json.loads(self.rfile.read(length))
+                    except (ValueError, UnicodeError): return self.send_error(400)
+                    if not isinstance(payload,dict): return self.send_error(400)
+                    if self.path == '/session/logout':
+                        revoke_session(self.session_token())
+                        return self.session_response(session_cookie(None, clear=True))
+                    if not auth_limit(): return self.send_error(429, 'Too many sign-in attempts. Wait a minute.')
+                    if not valid_key(supplied): return self.send_error(401, 'Valid access key required.')
+                    remember = payload.get('remember') is True
+                    token = issue_session(remember, self.session_token())
+                    return self.session_response(session_cookie(token, remember))
+                # Keep key-based API requests compatible with older deployments.
+                if not valid_key(supplied) and not valid_session(self.session_token()):
+                    return self.send_error(401, 'Valid access key or session required.')
+            except (OSError, sqlite3.Error):
+                return self.send_error(503, 'Session service unavailable.')
+            if not cloud_limit(): return self.send_error(429, 'Too many requests. Wait a minute.')
         self.send_response(200)
         self.send_header('Content-Type','application/x-ndjson')
         self.send_header('Cache-Control','no-store')
