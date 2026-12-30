@@ -183,6 +183,41 @@ class CloudTests(unittest.TestCase):
         with patch.object(app,'CLOUD_PLATFORMS',('youtube','unknown')):
             with self.assertRaises(SystemExit): app.verify_cloud_config()
 
+    def test_all_curated_profiles(self):
+        self.assertEqual(app.platform_selection('all'),tuple(app.PLATFORM_HOSTS))
+        self.assertEqual(app.platform_selection(' YouTube,reddit,YouTube '),('youtube','reddit'))
+        self.assertEqual(app.platform_selection(''),())
+        examples={
+            'twitter':('x.com','video.twimg.com'),
+            'vimeo':('vimeo.com','vod-progressive.akamaized.net'),
+            'dailymotion':('www.dailymotion.com','graphql.api.dailymotion.com'),
+            'reddit':('www.reddit.com','i.redd.it'),
+            'pinterest':('www.pinterest.com','v.pinimg.com'),
+            'twitch':('clips.twitch.tv','usher.ttvnw.net'),
+            'snapchat':('www.snapchat.com','cf-st.sc-cdn.net'),
+            'rumble':('rumble.com','sp.rmbl.ws'),
+            'bilibili':('www.bilibili.com','example.bilivideo.com'),
+            'bluesky':('bsky.app','video.bsky.app'),
+            'linkedin':('www.linkedin.com','media.licdn.com'),
+            'telegram':('t.me','cdn1.telegram-cdn.org'),
+            'vk':('vkvideo.ru','example.vkuser.net'),
+        }
+        for platform,(page,media) in examples.items():
+            with self.subTest(platform=platform),patch.object(app,'CLOUD_PLATFORMS',(platform,)):
+                self.assertTrue(app.allowed_host(page, entry=True))
+                self.assertTrue(app.allowed_host(media))
+                self.assertFalse(app.allowed_host(media, entry=True))
+                self.assertFalse(app.allowed_host(page+'.evil.example'))
+                self.assertFalse(app.allowed_host(media+'.evil.example'))
+                self.assertFalse(app.allowed_host('www.youtube.com',entry=True))
+        with patch.object(app,'CLOUD_PLATFORMS',app.platform_selection('all')):
+            app.verify_cloud_config()
+            for page,media in examples.values():
+                self.assertTrue(app.allowed_host(page,entry=True))
+                self.assertTrue(app.allowed_host(media))
+            for blocked in ('example.org','music.youtube.com','soundcloud.com','netflix.com','example.cloudfront.net','accounts.google.com','127.0.0.1'):
+                self.assertFalse(app.allowed_host(blocked))
+
     def test_media_tool(self):
         args=guarded_args('ffmpeg',['-i','file:clip.mp4','-c','copy','file:clip.mkv'])
         self.assertIn('-protocol_whitelist',args)

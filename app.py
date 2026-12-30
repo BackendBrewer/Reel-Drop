@@ -20,7 +20,6 @@ URL = 'https://' + HOST if CLOUD else 'http://' + HOST
 CLOUD_ORIGIN = os.environ.get('REELDROP_FRONTEND_ORIGIN', '').rstrip('/')
 CLOUD_KEY = os.environ.get('REELDROP_ACCESS_KEY', '')
 CLOUD_HOSTS = tuple(h.strip().lower().rstrip('.') for h in os.environ.get('REELDROP_ALLOWED_HOSTS','').split(',') if h.strip())
-CLOUD_PLATFORMS = tuple(p.strip().lower() for p in os.environ.get('REELDROP_ENABLED_PLATFORMS','').split(',') if p.strip())
 # Optional profiles for authorized, single-video requests. CDN and API hosts
 # are usable by the worker, but are not accepted as user-submitted URLs unless
 # separately approved by the administrator. Never allow all Google/Meta hosts.
@@ -42,7 +41,65 @@ PLATFORM_HOSTS = {
         ('v19-webapp-prime.tiktok.com','tiktokv.com','*.tiktokv.com','tiktokv.us','*.tiktokv.us',
          'tiktokcdn.com','*.tiktokcdn.com','tiktokcdn-us.com','*.tiktokcdn-us.com'),
     ),
+    'twitter': (
+        ('x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com','m.twitter.com','t.co'),
+        ('api.twitter.com','api.x.com','syndication.twitter.com','twimg.com','*.twimg.com'),
+    ),
+    'vimeo': (
+        ('vimeo.com','www.vimeo.com','player.vimeo.com'),
+        ('api.vimeo.com','vimeocdn.com','*.vimeocdn.com','vod-progressive.akamaized.net','vod-adaptive.akamaized.net'),
+    ),
+    'dailymotion': (
+        ('dailymotion.com','www.dailymotion.com','geo.dailymotion.com','dai.ly','www.dai.ly'),
+        ('api.dailymotion.com','graphql.api.dailymotion.com','dmcdn.net','*.dmcdn.net'),
+    ),
+    'reddit': (
+        ('reddit.com','www.reddit.com','old.reddit.com','redd.it','v.redd.it'),
+        ('i.redd.it','redditmedia.com','*.redditmedia.com','redditstatic.com','*.redditstatic.com'),
+    ),
+    'pinterest': (
+        ('pinterest.com','www.pinterest.com','pin.it','www.pin.it'),
+        ('api.pinterest.com','pinimg.com','*.pinimg.com'),
+    ),
+    'twitch': (
+        ('twitch.tv','www.twitch.tv','m.twitch.tv','clips.twitch.tv','player.twitch.tv'),
+        ('api.twitch.tv','gql.twitch.tv','ttvnw.net','*.ttvnw.net','jtvnw.net','*.jtvnw.net','twitchcdn.net','*.twitchcdn.net'),
+    ),
+    'snapchat': (
+        ('snapchat.com','www.snapchat.com','story.snapchat.com','t.snapchat.com'),
+        ('sc-cdn.net','*.sc-cdn.net','snapchatcdn.com','*.snapchatcdn.com'),
+    ),
+    'rumble': (
+        ('rumble.com','www.rumble.com'),
+        ('rmbl.ws','*.rmbl.ws','rumble.cloud','*.rumble.cloud','1a-1791.com','*.1a-1791.com'),
+    ),
+    'bilibili': (
+        ('bilibili.com','www.bilibili.com','m.bilibili.com','player.bilibili.com','b23.tv','bilibili.tv','www.bilibili.tv'),
+        ('api.bilibili.com','api.bilibili.tv','bilivideo.com','*.bilivideo.com','bilivideo.cn','*.bilivideo.cn','hdslb.com','*.hdslb.com','bstarstatic.com','*.bstarstatic.com'),
+    ),
+    'bluesky': (
+        ('bsky.app','www.bsky.app'),
+        ('public.api.bsky.app','video.bsky.app','cdn.bsky.app'),
+    ),
+    'linkedin': (
+        ('linkedin.com','www.linkedin.com'),
+        ('licdn.com','*.licdn.com'),
+    ),
+    'telegram': (
+        ('t.me','www.t.me','telegram.me'),
+        ('telegram.org','*.telegram.org','telegram-cdn.org','*.telegram-cdn.org'),
+    ),
+    'vk': (
+        ('vk.com','www.vk.com','m.vk.com','vk.ru','vkvideo.ru','www.vkvideo.ru'),
+        ('vkuser.net','*.vkuser.net','vkcdn.ru','*.vkcdn.ru','userapi.com','*.userapi.com'),
+    ),
 }
+
+def platform_selection(value):
+    names = tuple(dict.fromkeys(p.strip().lower() for p in value.split(',') if p.strip()))
+    return tuple(PLATFORM_HOSTS) if names == ('all',) else names
+
+CLOUD_PLATFORMS = platform_selection(os.environ.get('REELDROP_ENABLED_PLATFORMS',''))
 CLOUD_MAX_BYTES = 50 * 1024**2
 CLOUD_TIMEOUT = 180
 CLOUD_EXPIRY = 300
@@ -157,7 +214,7 @@ def verify_cloud_config():
     if len(CLOUD_KEY) < 32 or not CLOUD_KEY.isascii() or any(c.isspace() for c in CLOUD_KEY):
         raise SystemExit('Set REELDROP_ACCESS_KEY to a random, private key of at least 32 characters.')
     if any(platform not in PLATFORM_HOSTS for platform in CLOUD_PLATFORMS):
-        raise SystemExit('REELDROP_ENABLED_PLATFORMS supports ' + ','.join(PLATFORM_HOSTS) + ' only.')
+        raise SystemExit('REELDROP_ENABLED_PLATFORMS supports all or ' + ','.join(PLATFORM_HOSTS) + ' only.')
     for host in CLOUD_HOSTS:
         if not re.fullmatch(r'(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*', host):
             raise SystemExit('REELDROP_ALLOWED_HOSTS must contain valid domain names.')

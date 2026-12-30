@@ -22,6 +22,8 @@ Future deployments:
   bash deploy-uppcoder.sh --restart-only  # restart current checkout, no git pull
 
 Only enable external source profiles for authorized media and permitted workloads.
+APPROVED_PLATFORMS may be a comma-separated list, or 'all' for every curated
+profile provided by the installed version. Arbitrary websites remain blocked.
 EOF
 }
 
