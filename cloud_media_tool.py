@@ -1,5 +1,5 @@
-#!/usr/local/bin/python
-"""Render worker wrapper: FFmpeg/ffprobe may only open generated local media."""
+#!/usr/bin/env python3
+"""Cloud worker wrapper: FFmpeg/ffprobe may only open generated local media."""
 import os
 import sys
 from pathlib import Path
@@ -52,5 +52,11 @@ if __name__ == '__main__':
         args = guarded_args(tool, sys.argv[1:])
     except (ValueError, OSError) as error:
         raise SystemExit(str(error))
-    binary = '/usr/bin/' + tool
+    # Pixi installs the actual media binaries beside its Python interpreter;
+    # the Docker image instead provides them under /usr/bin.
+    candidates = (Path(sys.executable).resolve().parent / tool, Path('/usr/bin') / tool)
+    wrapper = Path(sys.argv[0]).resolve()
+    binary = next((str(p) for p in candidates if p.is_file() and p.resolve() != wrapper and os.access(p, os.X_OK)), None)
+    if binary is None:
+        raise SystemExit('Cloud media tool is not installed in the active environment.')
     os.execv(binary, [binary, *args])
