@@ -132,6 +132,8 @@ class CloudTests(unittest.TestCase):
     def test_platform_profiles_are_opt_in(self):
         with self.assertRaisesRegex(ValueError,'approved cloud host'):
             app.validate('https://youtu.be/abcdefghijk', entry=True)
+        with self.assertRaisesRegex(ValueError,'approved cloud host'):
+            app.validate('https://www.tiktok.com/@example/video/1234567890123456789', entry=True)
         with patch.object(app,'CLOUD_PLATFORMS',('youtube',)):
             self.assertEqual(app.validate('https://youtu.be/abcdefghijk', entry=True),
                              'https://www.youtube.com/watch?v=abcdefghijk')
@@ -151,6 +153,16 @@ class CloudTests(unittest.TestCase):
             self.assertFalse(app.allowed_host('facebook.com.evil.example'))
             self.assertFalse(app.allowed_host('accounts.google.com'))
             self.assertTrue(app.allowed_host('video.example.com', entry=True))
+        with patch.object(app,'CLOUD_PLATFORMS',('tiktok',)):
+            url='https://www.tiktok.com/@example/video/1234567890123456789'
+            self.assertEqual(app.validate(url, entry=True),url)
+            self.assertTrue(app.allowed_host('vm.tiktok.com', entry=True))
+            self.assertTrue(app.allowed_host('v16.example.tiktokcdn.com'))
+            self.assertTrue(app.allowed_host('api16-normal-c-useast1a.tiktokv.com'))
+            self.assertFalse(app.allowed_host('v16.example.tiktokcdn.com', entry=True))
+            self.assertFalse(app.allowed_host('tiktok.com.evil.example'))
+            self.assertFalse(app.allowed_host('www.youtube.com'))
+            app.verify_cloud_config()
 
     def test_cloud_config(self):
         app.verify_cloud_config()

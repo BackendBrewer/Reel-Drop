@@ -37,6 +37,11 @@ PLATFORM_HOSTS = {
         ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com','web.facebook.com','fb.watch','www.fb.watch'),
         ('graph.facebook.com','fbcdn.net','*.fbcdn.net'),
     ),
+    'tiktok': (
+        ('tiktok.com','www.tiktok.com','m.tiktok.com','vm.tiktok.com','vt.tiktok.com'),
+        ('tiktokv.com','*.tiktokv.com','tiktokv.us','*.tiktokv.us',
+         'tiktokcdn.com','*.tiktokcdn.com','tiktokcdn-us.com','*.tiktokcdn-us.com'),
+    ),
 }
 CLOUD_MAX_BYTES = 50 * 1024**2
 CLOUD_TIMEOUT = 180
@@ -152,7 +157,7 @@ def verify_cloud_config():
     if len(CLOUD_KEY) < 32 or not CLOUD_KEY.isascii() or any(c.isspace() for c in CLOUD_KEY):
         raise SystemExit('Set REELDROP_ACCESS_KEY to a random, private key of at least 32 characters.')
     if any(platform not in PLATFORM_HOSTS for platform in CLOUD_PLATFORMS):
-        raise SystemExit('REELDROP_ENABLED_PLATFORMS supports youtube,instagram,facebook only.')
+        raise SystemExit('REELDROP_ENABLED_PLATFORMS supports ' + ','.join(PLATFORM_HOSTS) + ' only.')
     for host in CLOUD_HOSTS:
         if not re.fullmatch(r'(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*', host):
             raise SystemExit('REELDROP_ALLOWED_HOSTS must contain valid domain names.')
