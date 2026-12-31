@@ -30,6 +30,122 @@ def label(url):
     return urlsplit(url).hostname or 'Video'
 
 
+class LinkedInVideoPage(HTMLParser):
+    """Read explicit public video metadata, without executing post scripts."""
+
+    def __init__(self):
+        super().__init__()
+        self.sources = []
+        self.title = ''
+        self.in_video = False
+        self.json_ld = False
+        self.json_parts = []
+
+    def add(self, src, mime=''):
+        if isinstance(src, str) and 0 < len(src) <= 8192 and len(self.sources) < 100:
+            self.sources.append((src, str(mime or '').lower()))
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == 'meta':
+            name = (a.get('property') or a.get('name') or '').lower()
+            if name == 'og:title':
+                self.title = (a.get('content') or '')[:120]
+            elif name in ('og:video', 'og:video:url', 'og:video:secure_url', 'twitter:player:stream'):
+                self.add(a.get('content'))
+        if tag == 'video':
+            self.in_video = True
+        media_element = tag == 'video' or (tag == 'source' and self.in_video)
+        if media_element:
+            for key in ('src', 'data-src'):
+                self.add(a.get(key), a.get('type'))
+        self.add(a.get('data-video-src'), a.get('type'))
+        for key in ('data-sources', 'data-video-sources'):
+            try:
+                rows = json.loads(a.get(key) or '[]')
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(rows, list):
+                for row in rows[:100]:
+                    if not isinstance(row, dict):
+                        continue
+                    mime = str(row.get('type') or '').lower()
+                    if media_element or key == 'data-video-sources' or mime.startswith('video/') or 'mpegurl' in mime or 'dash' in mime:
+                        self.add(row.get('src') or row.get('url'), mime)
+        if tag == 'script' and (a.get('type') or '').lower().split(';')[0].strip() == 'application/ld+json':
+            self.json_ld = True
+            self.json_parts = []
+
+    def handle_data(self, text):
+        if self.json_ld:
+            self.json_parts.append(text)
+
+    def handle_endtag(self, tag):
+        if tag == 'video':
+            self.in_video = False
+        if tag == 'script' and self.json_ld:
+            self.json_ld = False
+            try:
+                pending = [json.loads(''.join(self.json_parts))]
+            except (ValueError, RecursionError):
+                return
+            # Bounded walk of structured data; arbitrary script URLs are ignored.
+            for _ in range(200):
+                if not pending:
+                    break
+                node = pending.pop()
+                if isinstance(node, list):
+                    pending.extend(node[:100])
+                elif isinstance(node, dict):
+                    types = node.get('@type', [])
+                    if types == 'VideoObject' or (isinstance(types, list) and 'VideoObject' in types):
+                        self.add(node.get('contentUrl'), node.get('encodingFormat'))
+                        if not self.title and isinstance(node.get('name'), str):
+                            self.title = node['name'][:120]
+                    for key in ('@graph', 'video', 'mainEntity', 'associatedMedia', 'subjectOf'):
+                        if key in node:
+                            pending.append(node[key])
+            self.json_parts = []
+
+
+def linkedin_video_sources(dl, url, validate):
+    """Fallback only to media shown by the accessible LinkedIn post itself."""
+    from yt_dlp.extractor.linkedin import LinkedInIE
+    from yt_dlp.networking.exceptions import RequestError
+    try:
+        with dl.urlopen(url) as response:
+            base = validate(response.url, entry=True)
+            if not LinkedInIE.suitable(base) or 'html' not in response.headers.get('Content-Type','').lower():
+                return []
+            html = response.read(MAX_PAGE).decode('utf8','replace')
+    except (RequestError, OSError, ValueError):
+        return []
+    page = LinkedInVideoPage()
+    page.feed(html)
+    page.close()
+    found = []
+    seen = set()
+    for src, mime in page.sources:
+        try:
+            target = validate(urljoin(base, src.strip()))
+            parts = urlsplit(target)
+            host = parts.hostname or ''
+            if parts.scheme != 'https' or not (host == 'licdn.com' or host.endswith('.licdn.com')):
+                continue
+        except (ValueError, TypeError):
+            continue
+        if target in seen or (mime and not (mime.startswith('video/') or 'mpegurl' in mime or 'dash' in mime)):
+            continue
+        seen.add(target)
+        kind = 'HLS' if 'mpegurl' in mime else 'DASH' if 'dash' in mime else label(target)
+        if kind == host:
+            kind = 'Video'
+        found.append(dict(url=target, page=base, title=page.title or 'LinkedIn video', kind=kind, poster=None))
+        if len(found) >= MAX_SOURCES:
+            break
+    return found
+
+
 # Only explicit media actions are eligible. Never crawl menus, ads or unrelated links.
 ACTION = re.compile(r'\b(?:download(?:s)?|watch(?: now| online)?|play video|direct|mirror|file link|stream now|(?:360|480|720|1080|1440|2160)p|4k)\b', re.I)
 IGNORE = re.compile(r'\b(?:sponsored|advertisement|casino|premium|subscribe|login|logout|install|apk|extension|register|sign in|payment|purchase|torrent|zip|contact|telegram|request|how to|tutorial)\b',re.I)

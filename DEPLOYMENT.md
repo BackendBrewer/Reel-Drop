@@ -40,6 +40,7 @@ python -B test_worker.py
 python -B test_formats.py
 python -B test_sources.py
 python -B test_cloud.py
+python -B test_linkedin.py
 $env:REELDROP_API_URL = 'https://your-service.onrender.com'
 node build.mjs
 ```

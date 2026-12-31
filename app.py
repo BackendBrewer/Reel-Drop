@@ -497,19 +497,32 @@ def worker():
                     emit(info=basic)
                     return
             message=str(error).lower()
-            if selected or not is_page or any(x in message for x in (
-                    'drm','sign in','login required','http error 403','http error 429','private network')):
-                raise
-            if not items and not scan and not CLOUD:
-                emit(status='Checking the rendered page for public videos.')
-                items=discovery.inspect_page(dl,original,validate,render=True,report=emit)
+            blocked = any(x in message for x in (
+                    'drm','sign in','login required','log in','verification','authwall',
+                    'http error 401','http error 403','http error 429','private network'))
+            if not selected and provider == 'LinkedIn' and 'unable to extract video' in message and not blocked:
+                emit(status='Checking public LinkedIn video metadata.')
+                print('Checking embedded sources',file=sys.stderr)
+                items = discovery.linkedin_video_sources(dl,original,validate)
+                if not items:
+                    raise ValueError('LinkedIn did not expose a public video source for this post. Check that the post contains a video and is playable without signing in.') from None
                 if offer(items):
                     return
-            if not items or target==items[0]['url']:
+                target = items[0]['url']
+                result = extract_item(items[0])
+            elif selected or not is_page or blocked:
                 raise
-            print('Checking embedded sources',file=sys.stderr)
-            target=items[0]['url']
-            result=extract_item(items[0])
+            else:
+                if not items and not scan and not CLOUD:
+                    emit(status='Checking the rendered page for public videos.')
+                    items=discovery.inspect_page(dl,original,validate,render=True,report=emit)
+                    if offer(items):
+                        return
+                if not items or target==items[0]['url']:
+                    raise
+                print('Checking embedded sources',file=sys.stderr)
+                target=items[0]['url']
+                result=extract_item(items[0])
         if result and result.get('entries') is not None:
             result=next(iter(result['entries']),None)
         if not result: raise ValueError("No video")
@@ -518,6 +531,11 @@ def worker():
         kind='HLS' if 'm3u8' in protocol else 'DASH' if 'dash' in protocol else discovery.label(target)
         site=result.get('extractor_key') or provider
         display=site if site!='Generic' else urlsplit(target).hostname
+        if source.get('page') and discovery.platform(source['page']) == 'LinkedIn':
+            display = 'LinkedIn'
+            kind = source.get('kind') or kind
+            if source.get('title'):
+                result['title'] = source['title']
         if preview:
             info=video_info(result)
             poster=poster_data(dl,result.get('thumbnail') or source.get('poster'))
@@ -817,6 +835,8 @@ def download(data,send):
                 if 'private network' in log: raise ValueError('Only public links are supported.')
                 if 'format is not available' in log: raise ValueError('This resolution is unavailable. Try Best available.')
                 if 'no module named' in log: raise ValueError('Install yt-dlp using the setup instructions.')
+                if 'linkedin did not expose a public video source' in log:
+                    raise ValueError('LinkedIn did not expose a public video source for this post. Check that it contains a video and is playable without signing in.')
                 for key, reason in [
                     ('unsupported url','No public video found. Try Scan page or paste a direct video link.'),
                     ('http error 403','The source refused access (403). Check that the video is publicly accessible.'),
