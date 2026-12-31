@@ -3,6 +3,7 @@
 !requirements.txt
 !app.py
 !discovery.py
+!media_profiles.py
 !cloud_media_tool.py
 !sample.mp4
 !sunset.mp4

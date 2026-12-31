@@ -53,7 +53,7 @@ class Sources(unittest.TestCase):
     def setUp(self):
         # Only our ephemeral fixture may use a nonstandard port.
         validate=app.validate
-        self.enterContext(patch.object(app,'validate',lambda url: url if url.startswith(self.base) else validate(url)))
+        self.enterContext(patch.object(app,'validate',lambda url, *, entry=False: url if url.startswith(self.base) else validate(url, entry=entry)))
 
     def worker(self,path,**options):
         payload=dict(url=self.base+path,quality='best',**options)

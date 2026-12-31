@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, quote, parse_qs, urljoin
 import discovery
+from media_profiles import PLATFORM_HOSTS, host_matches, platform_selection
 import base64
 import re
 from ipaddress import ip_address
@@ -13,6 +14,11 @@ from contextlib import contextmanager
 from http.cookies import SimpleCookie, CookieError
 
 ROOT = Path(__file__).resolve().parent
+LOCAL_ASSETS = {
+    '/': ('index.html', 'text/html'),
+    '/style.css': ('style.css', 'text/css'),
+    '/reeldrop.js': ('reeldrop.js', 'text/javascript'),
+}
 CLOUD = os.environ.get('REELDROP_CLOUD') == '1'
 PORT = int(os.environ.get('PORT', '10000')) if CLOUD else 8917
 HOST = (os.environ.get('REELDROP_PUBLIC_HOST') or os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')).lower() if CLOUD else f"127.0.0.1:{PORT}"
@@ -20,86 +26,6 @@ URL = 'https://' + HOST if CLOUD else 'http://' + HOST
 CLOUD_ORIGIN = os.environ.get('REELDROP_FRONTEND_ORIGIN', '').rstrip('/')
 CLOUD_KEY = os.environ.get('REELDROP_ACCESS_KEY', '')
 CLOUD_HOSTS = tuple(h.strip().lower().rstrip('.') for h in os.environ.get('REELDROP_ALLOWED_HOSTS','').split(',') if h.strip())
-# Optional profiles for authorized, single-video requests. CDN and API hosts
-# are usable by the worker, but are not accepted as user-submitted URLs unless
-# separately approved by the administrator. Never allow all Google/Meta hosts.
-PLATFORM_HOSTS = {
-    'youtube': (
-        ('youtube.com','www.youtube.com','m.youtube.com','youtu.be','www.youtu.be'),
-        ('youtubei.googleapis.com','www.youtube-nocookie.com','googlevideo.com','*.googlevideo.com','ytimg.com','*.ytimg.com'),
-    ),
-    'instagram': (
-        ('instagram.com','www.instagram.com','m.instagram.com','instagr.am','www.instagr.am'),
-        ('cdninstagram.com','*.cdninstagram.com','fbcdn.net','*.fbcdn.net'),
-    ),
-    'facebook': (
-        ('facebook.com','www.facebook.com','m.facebook.com','mbasic.facebook.com','web.facebook.com','fb.watch','www.fb.watch'),
-        ('graph.facebook.com','fbcdn.net','*.fbcdn.net'),
-    ),
-    'tiktok': (
-        ('tiktok.com','www.tiktok.com','m.tiktok.com','vm.tiktok.com','vt.tiktok.com'),
-        ('v19-webapp-prime.tiktok.com','tiktokv.com','*.tiktokv.com','tiktokv.us','*.tiktokv.us',
-         'tiktokcdn.com','*.tiktokcdn.com','tiktokcdn-us.com','*.tiktokcdn-us.com',
-         'tiktokcdn-eu.com','*.tiktokcdn-eu.com'),
-    ),
-    'twitter': (
-        ('x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com','m.twitter.com','t.co'),
-        ('api.twitter.com','api.x.com','syndication.twitter.com','twimg.com','*.twimg.com'),
-    ),
-    'vimeo': (
-        ('vimeo.com','www.vimeo.com','player.vimeo.com'),
-        ('api.vimeo.com','vimeocdn.com','*.vimeocdn.com','vod-progressive.akamaized.net','vod-adaptive.akamaized.net'),
-    ),
-    'dailymotion': (
-        ('dailymotion.com','www.dailymotion.com','geo.dailymotion.com','dai.ly','www.dai.ly'),
-        ('api.dailymotion.com','graphql.api.dailymotion.com','dmcdn.net','*.dmcdn.net'),
-    ),
-    'reddit': (
-        ('reddit.com','www.reddit.com','old.reddit.com','redd.it','v.redd.it'),
-        ('i.redd.it','redditmedia.com','*.redditmedia.com','redditstatic.com','*.redditstatic.com'),
-    ),
-    'pinterest': (
-        ('pinterest.com','www.pinterest.com','pin.it','www.pin.it'),
-        ('api.pinterest.com','pinimg.com','*.pinimg.com'),
-    ),
-    'twitch': (
-        ('twitch.tv','www.twitch.tv','m.twitch.tv','clips.twitch.tv','player.twitch.tv'),
-        ('api.twitch.tv','gql.twitch.tv','ttvnw.net','*.ttvnw.net','jtvnw.net','*.jtvnw.net','twitchcdn.net','*.twitchcdn.net'),
-    ),
-    'snapchat': (
-        ('snapchat.com','www.snapchat.com','story.snapchat.com','t.snapchat.com'),
-        ('sc-cdn.net','*.sc-cdn.net','snapchatcdn.com','*.snapchatcdn.com'),
-    ),
-    'rumble': (
-        ('rumble.com','www.rumble.com'),
-        ('rmbl.ws','*.rmbl.ws','rumble.cloud','*.rumble.cloud','1a-1791.com','*.1a-1791.com'),
-    ),
-    'bilibili': (
-        ('bilibili.com','www.bilibili.com','m.bilibili.com','player.bilibili.com','b23.tv','bilibili.tv','www.bilibili.tv'),
-        ('api.bilibili.com','api.bilibili.tv','bilivideo.com','*.bilivideo.com','bilivideo.cn','*.bilivideo.cn','hdslb.com','*.hdslb.com','bstarstatic.com','*.bstarstatic.com'),
-    ),
-    'bluesky': (
-        ('bsky.app','www.bsky.app'),
-        ('public.api.bsky.app','video.bsky.app','cdn.bsky.app'),
-    ),
-    'linkedin': (
-        ('linkedin.com','www.linkedin.com'),
-        ('licdn.com','*.licdn.com'),
-    ),
-    'telegram': (
-        ('t.me','www.t.me','telegram.me'),
-        ('telegram.org','*.telegram.org','telegram-cdn.org','*.telegram-cdn.org'),
-    ),
-    'vk': (
-        ('vk.com','www.vk.com','m.vk.com','vk.ru','vkvideo.ru','www.vkvideo.ru'),
-        ('vkuser.net','*.vkuser.net','vkcdn.ru','*.vkcdn.ru','userapi.com','*.userapi.com'),
-    ),
-}
-
-def platform_selection(value):
-    names = tuple(dict.fromkeys(p.strip().lower() for p in value.split(',') if p.strip()))
-    return tuple(PLATFORM_HOSTS) if names == ('all',) else names
-
 CLOUD_PLATFORMS = platform_selection(os.environ.get('REELDROP_ENABLED_PLATFORMS',''))
 CLOUD_MAX_BYTES = 50 * 1024**2
 CLOUD_TIMEOUT = 180
@@ -184,27 +110,23 @@ def session_cookie(token, remember=False, clear=False):
         cookie += f'; Max-Age={0 if clear else SESSION_TTL}'
     return cookie
 
-def auth_limit():
-    now = time.monotonic()
+def within_minute_limit(times, capacity):
     with lock:
-        auth_times[:] = [t for t in auth_times if now-t < 60]
-        if len(auth_times) >= 12:
+        now = time.monotonic()
+        times[:] = [t for t in times if now - t < 60]
+        if len(times) >= capacity:
             return False
-        auth_times.append(now)
+        times.append(now)
         return True
 
-def host_matches(host, hosts):
-    host = str(host or '').lower().rstrip('.')
-    return any(host == item or (item.startswith('*.') and host.endswith(item[1:]) and host != item[2:]) for item in hosts)
+def auth_limit():
+    return within_minute_limit(auth_times, 12)
+
+def cloud_limit():
+    return within_minute_limit(request_times, 8)
 
 def allowed_host(host, *, entry=False):
-    if host_matches(host, CLOUD_HOSTS):
-        return True
-    for platform in CLOUD_PLATFORMS:
-        pages, services = PLATFORM_HOSTS.get(platform, ((),()))
-        if host_matches(host, pages) or (not entry and host_matches(host, services)):
-            return True
-    return False
+    return host_matches(host, CLOUD_HOSTS, CLOUD_PLATFORMS, entry)
 
 def verify_cloud_config():
     if not re.fullmatch(r'[a-z0-9.-]+', HOST) or '.' not in HOST:
@@ -220,14 +142,6 @@ def verify_cloud_config():
         if not re.fullmatch(r'(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*', host):
             raise SystemExit('REELDROP_ALLOWED_HOSTS must contain valid domain names.')
 
-def cloud_limit():
-    now = time.monotonic()
-    with lock:
-        request_times[:] = [t for t in request_times if now-t < 60]
-        if len(request_times) >= 8:
-            return False
-        request_times.append(now)
-        return True
 # Store display fields only, never media links or the original URL.
 recent_details = {}
 
@@ -757,9 +671,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(503, 'Session service unavailable.')
             return self.send_error(401, 'Session expired or missing.')
         if CLOUD and not re.fullmatch(r'/file/[a-f0-9]{40}', self.path): return self.send_error(404)
-        if self.path=='/':
-            path=ROOT/'index.html'
-            name=None
+        if self.path in LOCAL_ASSETS:
+            filename, mime = LOCAL_ASSETS[self.path]
+            try:
+                self.send_file(ROOT / filename, None, mime)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            return
         elif self.path in ('/sunset.mp4','/sunset.webp'):
             return self.serve_demo(ROOT/self.path[1:])
         elif self.path.startswith('/file/'):
@@ -774,8 +692,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         finally:
-            if name is not None:
-                remove_temp(path.parent)
+            remove_temp(path.parent)
 
     def serve_demo(self,path):
         size=path.stat().st_size
@@ -808,14 +725,24 @@ class Handler(BaseHTTPRequestHandler):
         with path.open('rb') as stream:
             stream.seek(start)
             try:
-                self.wfile.write(stream.read(end-start+1))
+                remaining = end - start + 1
+                while remaining:
+                    chunk = stream.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
                 pass
 
-    def send_file(self,path,name):
+    def send_file(self, path, name, mime='application/octet-stream'):
         with path.open('rb') as stream:
             self.send_response(200)
-            self.send_header('Content-Type','application/octet-stream' if name else 'text/html; charset=utf-8')
+            self.send_header('Content-Type', mime if name else mime + '; charset=utf-8')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            if not name:
+                self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
             if name: self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name))
             self.send_header('Content-Length',str(path.stat().st_size))
             self.send_header('Cache-Control','no-store')

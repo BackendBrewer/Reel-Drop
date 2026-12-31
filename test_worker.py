@@ -67,6 +67,10 @@ def request(path, data=None, status=200):
         conn.close()
 try:
     assert b'Video details' in request('/')
+    for asset in ('style.css', 'reeldrop.js'):
+        assert request('/'+asset) == (app.ROOT/asset).read_bytes()
+    request('/app.py', status=404)
+    request('/../app.py', status=404)
     clip=(app.ROOT/'sunset.mp4').read_bytes()
     assert request('/sunset.mp4')==clip
     assert request('/sunset.webp')[:4]==b'RIFF'

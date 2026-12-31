@@ -34,7 +34,22 @@ async function render({base,html}){
   diagnostic.state="starting"
   const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false})
   await context.routeWebSocket('**/*',socket=>socket.close())
-  const page=await context.newPage()
+  // A browser can launch while its sandboxed renderer never becomes ready.
+  let startupTimer
+  let page
+  try {
+    page = await Promise.race([
+      context.newPage(),
+      new Promise((_, reject) => {
+        startupTimer = setTimeout(() => {
+          diagnostic.state = 'timeout'
+          reject(new Error('Renderer startup timed out'))
+        }, 8000)
+      })
+    ])
+  } finally {
+    clearTimeout(startupTimer)
+  }
   let downloadAction=false
   context.on('page',other=>{if(other!==page)other.close().catch(()=>{})})
   let initial=true, generating=false, navigations=0

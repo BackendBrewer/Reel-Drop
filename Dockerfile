@@ -9,7 +9,7 @@ COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py discovery.py sample.mp4 sunset.mp4 ./
+COPY app.py discovery.py media_profiles.py sample.mp4 sunset.mp4 ./
 COPY cloud_media_tool.py /opt/reeldrop-media/ffmpeg
 COPY cloud_media_tool.py /opt/reeldrop-media/ffprobe
 RUN chmod 755 /opt/reeldrop-media/ffmpeg /opt/reeldrop-media/ffprobe
