@@ -7,6 +7,7 @@ const $ = (selector) => document.querySelector(selector);
 const form = $('#downloadForm');
 const input = $('#videoUrl');
 const quality = $('#quality');
+const outputFormat = $('#outputFormat');
 const statusBox = $('#status');
 const summary = $('#summary');
 const picker = $('#picker');
@@ -241,6 +242,8 @@ function showDetails(info) {
     text.append(element('p', [info.platform, info.kind].filter(Boolean).join(' · ')), element('p', meta));
     const formats = Array.isArray(info.heights) && info.heights.length ? `Available resolutions: ${info.heights.map((h) => `${h}p`).join(', ')}` : 'Source did not report resolutions.';
     text.append(element('p', formats + (info.silent ? ' No audio detected.' : '')));
+    const chosen = (info.output_format || outputFormat.value).toUpperCase();
+    text.append(element('p', 'Save as ' + chosen + (info.ext && info.ext.toUpperCase() !== chosen ? ' · Final size may differ after conversion.' : '')));
   }
   if (typeof info.poster === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(info.poster)) {
     const image = element('img');
@@ -370,7 +373,7 @@ async function prepare(url, preview = false, scan = false) {
     const response = await fetch(`${API_BASE}/prepare`, {
       method: 'POST', credentials: CLOUD_MODE ? 'include' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, preview, scan, source: source.value, quality: url === 'afterglow' ? 'best' : quality.value }),
+      body: JSON.stringify({ url, preview, scan, source: source.value, quality: url === 'afterglow' ? 'best' : quality.value, format: outputFormat.value }),
     });
     if (response.status === 401) {
       connected = false;
@@ -408,10 +411,12 @@ function resetInput() {
   showPlatformMaintenance(input.value);
 }
 input.addEventListener('input', resetInput);
-quality.addEventListener('change', () => {
-  clearDetails();
-  showPlatformMaintenance(input.value);
-});
+for (const control of [quality, outputFormat]) {
+  control.addEventListener('change', () => {
+    clearDetails();
+    showPlatformMaintenance(input.value);
+  });
+}
 source.addEventListener('change', () => { clearDetails(); if (source.value) prepare(input.value.trim(), true); });
 form.addEventListener('submit', (event) => { event.preventDefault(); prepare(input.value.trim()); });
 $('#details').addEventListener('click', () => { if (input.reportValidity()) prepare(input.value.trim(), true); });

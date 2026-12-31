@@ -52,6 +52,20 @@
             <div><label for="quality">Maximum quality</label>
               <select id="quality"><option value="best">Best available</option><option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option></select>
             </div>
+            <div><label for="outputFormat">Video format</label>
+              <select id="outputFormat">
+                <option value="mp4" selected>MP4 (.mp4)</option>
+                <option value="mkv">MKV (.mkv)</option>
+                <option value="mov">MOV (.mov)</option>
+                <option value="webm">WebM (.webm)</option>
+                <option value="avi">AVI (.avi)</option>
+                <option value="wmv">WMV (.wmv)</option>
+                <option value="flv">FLV (.flv)</option>
+                <option value="ts">MPEG-TS (.ts)</option>
+                <option value="mpg">MPEG (.mpg)</option>
+                <option value="3gp">3GP (.3gp)</option>
+              </select>
+            </div>
             <button id="downloadBtn" class="primary" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>Download video</button>
           </div>
           <div class="extra-actions">
@@ -96,7 +110,7 @@
       <h2 id="faqHeading">Common questions</h2>
       <details><summary>Which links work?</summary><p id="sourceHelp">Try a public video post or direct media link. Live and protected streams are not supported.</p></details>
       <details><summary>Why does a public video ask for sign-in?</summary><p>A site can ask the server to verify its identity even when the video plays in your browser. ReelDrop cannot complete that check. Use the site's own download option if available.</p></details>
-      <details><summary>Can I choose the format or resolution?</summary><p>Choose a maximum resolution or Best available. ReelDrop keeps the original format where possible. Separate tracks may be merged into MP4 or MKV.</p></details>
+        <details><summary>Can I choose the format or resolution?</summary><p>Choose a maximum resolution or Best available, and select a video format. MP4 is the default. ReelDrop copies compatible video and audio streams without re-encoding whenever possible. Changing formats may require conversion and take longer.</p></details>
       <details><summary>Where did my file go?</summary><p>Open Downloads in your browser to locate the file. History records requests, even if you cancel the browser save.</p></details>
       <details><summary>Who can see my history?</summary><p>This browser profile stores the last 20 filenames and request times. Anyone using this profile can see them. Removing history keeps saved videos.</p></details>
       <details><summary>How can I test a download?</summary><p>Open the player and select Save sample to try the eight-second Afterglow clip.</p><button id="trySample" class="secondary">Play sample</button></details>

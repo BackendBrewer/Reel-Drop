@@ -37,6 +37,7 @@ Run the following in the repository root:
 
 ```powershell
 python -B test_worker.py
+python -B test_formats.py
 python -B test_sources.py
 python -B test_cloud.py
 $env:REELDROP_API_URL = 'https://your-service.onrender.com'
@@ -44,6 +45,8 @@ node build.mjs
 ```
 
 The cloud tests use loopback fixtures only and test the cloud access key, CORS, file delivery, source allowlist, private-address blocking, rate limits and media tool arguments. Docker and the deployed HTTPS service must still be verified independently.
+
+Output conversion uses the same installed FFmpeg tools and shared processing time budget. It tries stream copying first, then encoding if required. Cloud jobs remain limited to one at a time and a 50 MiB output; conversion needs temporary space for both the source and converted file. Encoding may consume significant CPU on free plans, so use smaller videos or lower quality if jobs time out.
 
 To run the original Windows downloader, leave `REELDROP_CLOUD` unset and continue using `Start.cmd`. The original `index.html` uses same-origin requests and never asks for a cloud key.
 

@@ -6,7 +6,7 @@ Extract the ZIP first. Install.cmd copies the project to %LOCALAPPDATA%\ReelDrop
 
 Requires Python 3.11+, FFmpeg and ffprobe on PATH. Start.cmd installs yt-dlp if missing. For extractor updates run python -m pip install -U "yt-dlp[default]" in a terminal. Node.js is used for sites that require JavaScript.
 
-Paste a public video URL, select quality, and click Download video. The browser saves the file according to its download settings. Choose Play sample to preview Afterglow, then Save sample to process the same local eight-second silent 540p MP4. The separate three-second test pattern is used in automated tests. The original container or merged MP4/MKV is used. Direct files without resolution metadata can exceed the selected maximum. Separate video/audio tracks have independent progress. Site rules, region limits, authentication, network access and extractor changes affect availability.
+Paste a public video URL, select quality and video format (MP4 by default), and click Download video. The browser saves the file according to its download settings. Output formats are MP4, MKV, MOV, WebM, AVI, WMV, FLV, MPEG-TS, MPEG and 3GP. Compatible streams are copied without re-encoding whenever possible; otherwise FFmpeg converts them. Conversion time and final size vary by source and format. Choose Play sample to preview Afterglow, then Save sample to process the same local eight-second silent 540p MP4 in the selected format. The separate three-second test pattern is used in automated tests. Direct files without resolution metadata can exceed the selected maximum. Separate video/audio tracks have independent progress. Site rules, region limits, authentication, network access and extractor changes affect availability.
 
 Use only with trusted links and permission. Local single-user use only. Keep bound to loopback. Do not expose to the Internet. Two simultaneous jobs, 30 minutes per job. Allow space in the Windows temporary folder for source tracks and merged files. Each file link is single-use. The server removes the temporary copy after transfer or disconnect. Unclaimed files expire after 30 minutes while running. Forced shutdown can leave ReelDrop- folders in TEMP. Browser history stores the last 20 requested file names and times locally.
 
@@ -14,7 +14,7 @@ Run python test_worker.py for an isolated HTTP fixture test. It mocks the networ
 
 Use Video details to inspect duration, resolutions and estimated size before downloading. Details depend on the source and selected quality. Download speed and remaining time apply to the current track. The server checks for 128 MiB of free temporary space before starting and during download progress updates. Large files and merging may require much more space.
 
-Video details reuses the last 20 successful lookups or downloads for up to 10 minutes in server memory. The same link and quality use the same entry. Restarting the server clears it.
+Video details reuses the last 20 successful lookups or downloads for up to 10 minutes in server memory. The same link, quality and output format use the same entry. Restarting the server clears it.
 
 ## Finding videos
 
@@ -26,7 +26,7 @@ For JavaScript rendering, Start.cmd attempts to install playwright-core locally 
 
 ## Verification
 
-Run `python -B test_worker.py` and `python -B test_sources.py`. These use real FFmpeg and temporary loopback fixtures. The test-only validation exceptions are scoped to the fixture. To include the dynamic browser test, set `$env:REELDROP_BROWSER_TEST='1'` in PowerShell before running the second command. The fallback tests intentionally exercise unsupported URLs before trying an embedded source.
+Run `python -B test_worker.py`, `python -B test_formats.py` and `python -B test_sources.py`. These use real FFmpeg, bundled samples and temporary loopback fixtures. The test-only validation exceptions are scoped to the fixture. To include the dynamic browser test, set `$env:REELDROP_BROWSER_TEST='1'` in PowerShell before running the sources test. The fallback tests intentionally exercise unsupported URLs before trying an embedded source.
 
 ## Download banners
 

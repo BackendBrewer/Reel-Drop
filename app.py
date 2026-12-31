@@ -30,6 +30,20 @@ CLOUD_PLATFORMS = platform_selection(os.environ.get('REELDROP_ENABLED_PLATFORMS'
 CLOUD_MAX_BYTES = 50 * 1024**2
 CLOUD_TIMEOUT = 180
 CLOUD_EXPIRY = 300
+# Output containers and fallback encoders. Copy compatible streams first.
+VIDEO_FORMATS = {
+    'mp4': ('mp4', ('-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac')),
+    'mkv': ('matroska', ('-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac')),
+    'mov': ('mov', ('-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac')),
+    'webm': ('webm', ('-c:v','libvpx-vp9','-b:v','0','-crf','32','-deadline','realtime','-cpu-used','6','-c:a','libopus')),
+    'avi': ('avi', ('-c:v','mpeg4','-q:v','5','-c:a','libmp3lame')),
+    'wmv': ('asf', ('-c:v','wmv2','-q:v','5','-c:a','wmav2')),
+    'flv': ('flv', ('-c:v','flv','-q:v','5','-c:a','libmp3lame')),
+    'ts': ('mpegts', ('-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac')),
+    'mpg': ('mpeg', ('-c:v','mpeg2video','-q:v','5','-c:a','mp2','-r','25')),
+    '3gp': ('3gp', ('-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac')),
+}
+MEDIA_INPUT_FORMATS = 'mov,matroska,webm,avi,flv,mpegts,mpeg,asf,ogg'
 slots = threading.BoundedSemaphore(1 if CLOUD else 2)
 files = {}
 lock = threading.Lock()
@@ -146,7 +160,7 @@ def verify_cloud_config():
 recent_details = {}
 
 def details_key(data):
-    return sha256(data['url'].encode()).digest(), data['quality']
+    return sha256(data['url'].encode()).digest(), data['quality'], data.get('format','mp4')
 
 def remember_details(key, info):
     with lock:
@@ -520,12 +534,20 @@ def stop_worker(proc):
     elif proc.poll() is None:
         proc.kill()
 
+def media_tool(name):
+    wrappers = os.environ.get('REELDROP_MEDIA_TOOLS') if CLOUD else None
+    return str(Path(wrappers)/name) if wrappers else name
+
+def media_env():
+    return {k:v for k,v in os.environ.items() if k != 'REELDROP_ACCESS_KEY'} if CLOUD else None
+
 def video_extension(path):
     # Identify the actual container even for signed CDN URLs without a file extension.
-    probe=subprocess.run(['ffprobe','-v','error','-select_streams','V:0','-show_entries',
+    path=path.resolve()
+    probe=subprocess.run([media_tool('ffprobe'),'-v','error','-select_streams','V:0','-show_entries',
         'stream=codec_type:format=format_name:format_tags=major_brand','-of','json',
         '-protocol_whitelist','file,pipe','-format_whitelist',
-        'mov,matroska,avi,flv,mpegts,mpeg,asf,ogg',str(path)],capture_output=True,timeout=30)
+        MEDIA_INPUT_FORMATS,str(path)],cwd=path.parent,env=media_env(),capture_output=True,timeout=30)
     if not probe.returncode:
         info=json.loads(probe.stdout)
         fmt=info.get('format',{})
@@ -537,10 +559,75 @@ def video_extension(path):
                 if brand.startswith('3gp'): return '.3gp'
                 return '.mp4'
             if container=='matroska':
-                return '.webm' if path.suffix.lower()=='.webm' else '.mkv'
+                with path.open('rb') as stream:
+                    return '.webm' if b'\x42\x82\x84webm' in stream.read(4096) else '.mkv'
             extensions={'mpegts':'.ts','mpeg':'.mpg','avi':'.avi','flv':'.flv','asf':'.wmv','ogg':'.ogv'}
             if container in extensions: return extensions[container]
     raise ValueError('No readable video found. Try a public video page or direct video link.')
+
+def convert_video(path, output_format, send, deadline):
+    extension = video_extension(path)
+    if extension == '.' + output_format:
+        return path, extension
+
+    check_space(CLOUD_MAX_BYTES if CLOUD else path.stat().st_size)
+    muxer, encoders = VIDEO_FORMATS[output_format]
+    output = path.with_name('clip.converted.' + output_format)
+    command = [media_tool('ffmpeg'),'-hide_banner','-nostdin','-v','error','-y']
+    if CLOUD:
+        command += ['-threads','1','-filter_threads','1']
+    command += ['-protocol_whitelist','file,pipe','-format_whitelist',MEDIA_INPUT_FORMATS,
+                '-i',str(path),'-map','0:V:0','-map','0:a:0?','-map_metadata','-1','-map_chapters','-1']
+    # WMV players commonly expect Windows Media codecs, not just an ASF container.
+    for copy in ((False,) if output_format == 'wmv' else (True, False)):
+        output.unlink(missing_ok=True)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('Video processing timed out. Try a smaller video or a lower quality.')
+        args = command + (['-c','copy'] if copy else [
+            *encoders,'-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-pix_fmt','yuv420p'])
+        if CLOUD:
+            args += ['-threads','1']
+            if not sys.platform.startswith('linux'):
+                args += ['-fs',str(CLOUD_MAX_BYTES + 1024**2)]
+        if output_format in ('mp4','mov','3gp'):
+            args += ['-movflags','+faststart']
+        args += ['-f',muxer,str(output)]
+        if CLOUD and sys.platform.startswith('linux'):
+            # Apply the same per-file hard limit as the extraction worker.
+            args = [sys.executable,'-c',
+                    'import os,resource,signal,sys; n=int(sys.argv[1]); resource.setrlimit(resource.RLIMIT_FSIZE,(n,n)); signal.signal(signal.SIGXFSZ,signal.SIG_DFL); os.execvp(sys.argv[2],sys.argv[2:])',
+                    str(CLOUD_MAX_BYTES),*args]
+        status = f'Converting video to {output_format.upper()}...' if copy else f'Encoding {output_format.upper()} video. This may take longer.'
+        send(dict(status=status))
+        with subprocess.Popen(args,cwd=path.parent,env=media_env(),stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as process:
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError('Video conversion timed out. Try a smaller video or a lower quality.')
+                    try:
+                        returncode = process.wait(timeout=min(remaining,10))
+                        break
+                    except subprocess.TimeoutExpired:
+                        send(dict(status=status))
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        if CLOUD and output.exists() and (output.stat().st_size > CLOUD_MAX_BYTES or
+                                        (returncode and output.stat().st_size == CLOUD_MAX_BYTES)):
+            raise ValueError('Converted video exceeds the 50 MB cloud file limit. Try a lower quality.')
+        if not returncode and output.is_file():
+            try:
+                actual = video_extension(output)
+            except ValueError:
+                continue
+            if actual == '.' + output_format:
+                path.unlink()
+                return output, actual
+    raise ValueError(f'Could not convert this video to {output_format.upper()}. Try another format or check FFmpeg.')
 
 def worker_error_detail(raw, returncode):
     """Select a real error, ignoring empty ERROR lines and unrelated warnings."""
@@ -617,6 +704,10 @@ def download(data,send):
              'afterglow':('sunset.mp4','Afterglow',540,8)}.get(url) if isinstance(url,str) else None
     if not local: data['url']=validate(url, entry=True)
     if data.get('quality') not in ('best','1080','720','480'): raise ValueError('Choose a valid quality.')
+    output_format = data.get('format','mp4')
+    if not isinstance(output_format,str) or output_format not in VIDEO_FORMATS:
+        raise ValueError('Choose a valid video format.')
+    data['format'] = output_format
     data.pop('_selected',None)
     if data.get('source'):
         if not isinstance(data['source'],str):
@@ -643,7 +734,7 @@ def download(data,send):
     if preview and local:
         filename,title,height,duration=local
         send(dict(info=dict(title=title,duration=duration,heights=[height],height=height,
-                            size=(ROOT/filename).stat().st_size,ext='mp4',silent=url=='afterglow')))
+                            size=(ROOT/filename).stat().st_size,ext='mp4',output_format=output_format,silent=url=='afterglow')))
         return
     check_space()
     if CLOUD:
@@ -652,6 +743,7 @@ def download(data,send):
                 raise ValueError('Too many unclaimed files. Wait for them to expire or save them first.')
     directory=Path(tempfile.mkdtemp(prefix='ReelDrop-'))
     saved=False
+    deadline=time.monotonic()+(CLOUD_TIMEOUT if CLOUD else 1800)
     try:
         send(dict(status='Finding video…'))
         if local:
@@ -681,6 +773,8 @@ def download(data,send):
                             if 'metadata' in update:
                                 metadata = update['metadata']
                                 continue
+                            if 'info' in update:
+                                update['info']['output_format'] = output_format
                             if preview and 'info' in update and not update['info'].get('partial'):
                                 remember_details(key, update['info'])
                             send(update)
@@ -732,9 +826,9 @@ def download(data,send):
         if not path: raise ValueError('No supported video found at this link.')
         if CLOUD and path.stat().st_size > CLOUD_MAX_BYTES:
             raise ValueError('Cloud file limit is 50 MB.')
-        extension=video_extension(path)
+        path, extension=convert_video(path,output_format,send,deadline)
         if metadata:
-            remember_details(key, dict(metadata, size=path.stat().st_size, ext=extension.lstrip('.')))
+            remember_details(key, dict(metadata, size=path.stat().st_size, ext=extension.lstrip('.'),output_format=output_format))
         token=secrets.token_hex(20)
         name=''.join(c for c in title if c.isalnum() or c in ' -_')[:100].strip() or 'Video'
         name+=extension
