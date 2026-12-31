@@ -56,3 +56,13 @@ Ask Uppcoder to confirm this authorized-video processing workload is permitted u
 ### One-command updates
 
 With the existing `~/.config/reeldrop/access-key` and installed Pixi dependencies, configure `deploy-uppcoder.sh` once: `bash deploy-uppcoder.sh --configure BACKEND_HOST FRONTEND_ORIGIN`. An optional fourth argument lists approved platform profiles, and an optional fifth argument lists approved custom domains. The setup stores only configuration in `~/.config/reeldrop/uppcoder.env`, outside Git, and deploys immediately. After that, `bash deploy-uppcoder.sh` pulls the latest commit, validates the configuration, refreshes the media wrappers, restarts only this checkout's Python server and checks `/health`. Running `bash deploy-uppcoder.sh --restart-only` skips the pull. An active download is interrupted during a restart, so deploy when idle. The access key and saved session database are retained. A successful health check confirms startup, not guaranteed compatibility with every external video. This helper does not set up a system service or automatic recovery after a container restart; use the hosting provider's supported startup mechanism for that.
+
+## Creator-provided YouTube originals
+
+When a creator provides a direct file for a video you have permission to distribute, enable the YouTube profile and include the file host in REELDROP_ALLOWED_HOSTS. Keep any existing hosts in the list. On Uppcoder, update the existing private ~/.config/reeldrop/uppcoder.env and restart with bash deploy-uppcoder.sh --restart-only after deploying the new code.
+
+Create ~/.config/reeldrop/originals.json outside the repository, readable only by the server owner. Example with fictional values:
+
+    {"abcdefghijk":"https://media.example.com/authorized-video.mp4"}
+
+Use the 11-character video ID and a direct HTTPS MP4, WebM, MKV or MOV URL. Use only files you intend to share with every authenticated ReelDrop user. No cookies, page links, or YouTube playback tokens are needed. The mapping is read on each request. Remove an entry to restore normal extraction. Original files retain their own resolution. The cloud size limit and network restrictions still apply. For an unregistered video, a verification request can still prevent downloading.

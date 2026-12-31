@@ -187,6 +187,8 @@ h1 em { font: italic 1.13em/1 Georgia,serif; letter-spacing: -.055em; color: #ff
   .compact-button { padding-inline: 11px; }
   .footer { gap: 10px; }
 }
+#status .secondary { margin: 10px 8px 0 0; }
+#status[data-state="error"] .secondary { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }

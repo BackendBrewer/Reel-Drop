@@ -76,7 +76,7 @@ export REELDROP_MEDIA_TOOLS="$CONFIG_DIR/media"
 export REELDROP_SESSION_DB="$CONFIG_DIR/sessions.sqlite3"
 
 # Check the new version before stopping the currently running server.
-pixi run -e python-dev python -B -c 'import app, shutil, yt_dlp; app.verify_cloud_config(); assert shutil.which("ffmpeg") and shutil.which("ffprobe"), "Missing FFmpeg tools"; print("Backend configuration valid")'
+pixi run -e python-dev python -B -c 'import app, shutil, yt_dlp; app.verify_cloud_config(); assert shutil.which("ffmpeg") and shutil.which("ffprobe"), "Missing FFmpeg tools"; print("Backend configuration valid"); print(app.youtube_runtime_report()) if "youtube" in app.CLOUD_PLATFORMS else None'
 
 mkdir -p -- "$REELDROP_MEDIA_TOOLS"
 cp -- cloud_media_tool.py "$REELDROP_MEDIA_TOOLS/ffmpeg"
@@ -111,7 +111,7 @@ for _ in {1..15}; do
         fail "Backend exited. Check $LOG_FILE"
     fi
     if [[ "$(curl -fsS --max-time 2 http://127.0.0.1:8000/health 2>/dev/null || true)" == 'OK' ]] && [[ -n "$(server_pids)" ]]; then
-        printf 'OK — ReelDrop backend is running. Frontend: %s\n' "$REELDROP_FRONTEND_ORIGIN"
+        printf 'OK â€” ReelDrop backend is running. Frontend: %s\n' "$REELDROP_FRONTEND_ORIGIN"
         exit 0
     fi
     sleep 1

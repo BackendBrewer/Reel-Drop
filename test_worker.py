@@ -164,3 +164,74 @@ except ValueError:
 else:
     raise AssertionError('Mismatched link accepted')
 print('PASS quoted links and Markdown')
+
+# Exercise the real yt-dlp selector with synthetic metadata only.
+from yt_dlp import YoutubeDL
+with patch.object(app, 'CLOUD', True), YoutubeDL({'quiet':True}) as ydl:
+    formats = [
+        dict(format_id='small', height=360, filesize=5000000, protocol='https', vcodec='h264', acodec='aac', ext='mp4'),
+        dict(format_id='large', height=720, filesize=60000000, protocol='https', vcodec='h264', acodec='aac', ext='mp4'),
+        dict(format_id='blocked', height=720, filesize=10000000, protocol='rtmp', vcodec='h264', acodec='aac', ext='mp4'),
+    ]
+    for constraint in ['', '[height<=480]', '[height<=720]']:
+        select = ydl.build_format_selector(app.video_format(constraint, youtube=True))
+        assert [f['format_id'] for f in select({'formats':formats,'has_merged_format':True,'incomplete_formats':False})] == ['small']
+print('PASS YouTube format size, protocol and quality limits')
+
+def verification_worker(*args, stderr, **kwargs):
+    proc = failed_worker(*args, stderr=stderr, **kwargs)
+    stderr.write(b"ERROR: [youtube] Sign in to confirm you are not a bot.\n")
+    return proc
+events = []
+with patch.object(app.subprocess,'Popen',side_effect=verification_worker):
+    app.download(dict(url=short,quality='best'), events.append)
+assert events[-1]['code']=='youtube_verification'
+print('PASS YouTube verification handled without retrying')
+for detail, code in [
+    ('Sign in to confirm your age', 'youtube_age'),
+    ('Private video. Sign in', 'youtube_private'),
+    ('Sign in to confirm you are not a bot', 'youtube_verification'),
+    ('Sign in required', 'youtube_login'),
+    ('HTTP Error 429', 'youtube_rate_limit'),
+    ('HTTP Error 403', 'youtube_forbidden'),
+    ('Challenge solving failed', 'youtube_runtime'),
+]:
+    assert app.youtube_issue(detail)[0] == code
+assert app.youtube_issue('Unknown error') is None
+print('PASS distinct YouTube error categories')
+
+# Prefer a regular audio track even if the source ranks immersive audio higher.
+with patch.object(app, 'CLOUD', True), YoutubeDL({'quiet':True}) as ydl:
+    select = ydl.build_format_selector(app.video_format('[height<=720]', youtube=True))
+    video = dict(format_id='137', height=720, protocol='https', vcodec='avc1', acodec='none', ext='mp4', url='https://media.example/video')
+    audio = dict(format_id='140', protocol='https', vcodec='none', acodec='mp4a.40.2', ext='m4a', url='https://media.example/audio')
+    immersive = dict(audio, format_id='other', acodec='iamf')
+    muxed = dict(video, format_id='18', acodec='aac', height=360)
+    for tracks, expected in [([video,audio,immersive],'137+140'), ([muxed,video,immersive],'18'), ([video,immersive],'137+other'), ([video],'137')]:
+        chosen = list(select(dict(formats=tracks, has_merged_format=muxed in tracks, incomplete_formats=False)))
+        assert chosen[0]['format_id'] == expected, chosen
+print('PASS YouTube audio compatibility and combined file fallback')
+
+# A mapped upload must send only its approved original URL to the worker.
+with tempfile.TemporaryDirectory() as tmp:
+    mapping = app.Path(tmp)/'originals.json'
+    direct = 'https://video.example.com/original.mp4'
+    mapping.write_text(json.dumps({'-1234567890':direct}))
+    worker = MagicMock()
+    def capture(*args, **kwargs):
+        proc = completed_worker(*args, **kwargs)
+        proc.stdin.write = worker
+        return proc
+    events = []
+    with patch.multiple(app, ORIGINALS=mapping, CLOUD_HOSTS=('video.example.com',)), patch.object(app.subprocess,'Popen',side_effect=capture), patch.object(app,'video_extension',return_value='.mp4'):
+        app.download(dict(url=short,quality='best'),events.append)
+    token=events[-1]['file'].split('/')[-1]
+    try:
+        assert json.loads(worker.call_args.args[0])['url']==direct
+        path=app.files[token][0]
+        assert path.read_bytes()==(app.ROOT/'sample.mp4').read_bytes()
+    finally:
+        app.files[token][2].cancel()
+        app.cleanup(token)
+    assert not path.exists()
+print('PASS mapped creator file dispatch, sample content and cleanup')

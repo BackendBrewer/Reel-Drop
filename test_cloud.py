@@ -121,6 +121,28 @@ class CloudTests(unittest.TestCase):
         self.assertFalse(app.allowed_host('media.example.com'))
         self.assertFalse(app.allowed_host('evilmedia.example.com'))
 
+    def test_creator_link(self):
+        originals = app.SESSION_DB.parent / 'originals.json'
+        target = 'https://video.example.com/authorized.mp4'
+        short = 'https://youtu.be/abcdefghijk'
+        with patch.multiple(app, ORIGINALS=originals, CLOUD_PLATFORMS=('youtube',)):
+            self.assertIsNone(app.creator_original(app.validate(short)))
+            originals.write_text(json.dumps({'abcdefghijk':target}))
+            for link in [short, 'https://www.youtube.com/shorts/abcdefghijk', 'https://youtube.com/watch?v=abcdefghijk']:
+                self.assertEqual(app.creator_original(app.validate(link)), target)
+            self.assertIsNone(app.creator_original('https://example.org/watch?v=abcdefghijk'))
+            self.assertIsNone(app.creator_original(app.validate('https://youtu.be/abcdefghijz')))
+            for bad in ['file:///secret.mp4','https://localhost/video.mp4','https://video.example.com.evil.test/file.mp4','https://video.example.com/page']:
+                originals.write_text(json.dumps({'abcdefghijk':bad}))
+                with self.assertRaises(ValueError):
+                    app.creator_original(app.validate(short))
+            originals.write_text(json.dumps({'abcdefghijk':target}))
+            with patch.object(app,'cached_details',return_value={'title':'Fixture'}) as cache:
+                events = []
+                app.download(dict(url=short,preview=True,quality='best'),events.append)
+                cache.assert_called_once_with(app.details_key(dict(url=target,quality='best')))
+                self.assertEqual(events[-1]['info']['title'],'Fixture')
+
     def test_dns_guard(self):
         with patch.object(socket,'getaddrinfo',return_value=[(2,1,6,'',('127.0.0.1',443))]):
             app.guard_network()

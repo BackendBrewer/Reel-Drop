@@ -274,6 +274,26 @@ def video_info(result):
                 height=result.get('height'), ext=result.get('ext'),
                 silent=all(f.get('acodec') == 'none' for f in tracks))
 
+def youtube_issue(message):
+    """Return a safe diagnostic without exposing extractor URLs or cookies."""
+    msg = message.lower().replace('\u2019', "'")
+    if 'http error 429' in msg or 'too many requests' in msg:
+        return ('youtube_rate_limit', 'YouTube limited requests (429). Wait before retrying.')
+    if 'not a bot' in msg or 'confirm you are human' in msg:
+        return ('youtube_verification', 'YouTube asked this connection to confirm it is not a bot. No video formats were returned.')
+    if 'confirm your age' in msg or 'age-restricted' in msg:
+        return ('youtube_age', 'YouTube requires age verification for this video.')
+    if 'private video' in msg or 'video is private' in msg:
+        return ('youtube_private', 'This video is private. YouTube requires an account with access.')
+    if 'sign in' in msg or 'login required' in msg or 'log in' in msg:
+        return ('youtube_login', 'YouTube requested sign-in. ReelDrop does not use your browser login.')
+    if 'http error 403' in msg:
+        return ('youtube_forbidden', 'YouTube refused the media request (403).')
+    if 'challenge solving failed' in msg or 'no supported javascript runtime' in msg:
+        return ('youtube_runtime', 'YouTube extraction failed at the JavaScript step. Check the runtime and yt-dlp-ejs.')
+    return None
+
+
 def public_youtube_details(dl, url):
     canonical = validate(url)
     if not re.fullmatch(r'https://www\.youtube\.com/watch\?v=[\w-]{11}', canonical):
@@ -289,6 +309,57 @@ def public_youtube_details(dl, url):
         return dict(title=item['title'][:200], author=str(item.get('author_name') or '')[:120],
                     partial=True, heights=[])
     return None
+
+def youtube_runtime_report():
+    """Check the same environment that will start the downloader. No network requests."""
+    from importlib.metadata import version, PackageNotFoundError
+    parts = []
+    for package in ('yt-dlp', 'yt-dlp-ejs'):
+        try:
+            parts.append(f'{package} {version(package)}')
+        except PackageNotFoundError:
+            parts.append(f'{package} missing (install requirements.txt)')
+    supported = False
+    for runtime, minimum in [('deno', (2, 3, 0)), ('node', (22, 0, 0))]:
+        exe = shutil.which(runtime)
+        if not exe:
+            continue
+        try:
+            output = subprocess.check_output([exe, '--version'], timeout=5, text=True, stderr=subprocess.STDOUT)
+            match = re.search(r'(\d+)\.(\d+)\.(\d+)', output)
+            if match:
+                ok = tuple(map(int, match.groups())) >= minimum
+                parts.append(runtime + ' ' + match[0] + ('' if ok else ' (outdated)'))
+                supported |= ok
+        except (OSError, subprocess.SubprocessError):
+            parts.append(runtime + ' unavailable')
+    if not supported:
+        parts.append('Install Node.js 22+ or Deno 2.3+ in the server environment')
+    return 'YouTube setup: ' + ', '.join(parts)
+
+
+def video_format(constraint, youtube=False):
+    # Exclude individually oversized tracks before selection. The final size guard
+    # still applies to merged files and sources that omit content lengths.
+    size = f'[filesize<=?{CLOUD_MAX_BYTES}]' if CLOUD and youtube else ''
+    def choices(height):
+        video = 'bv' + height + size
+        combined = 'b' + height + size
+        if youtube:
+            # Prefer broadly playable audio. Keep the original tracks as a last
+            # resort if no compatible audio or combined file was published.
+            audio = 'ba' + size
+            return [video + '+' + audio + '[acodec!*=iamf]', combined,
+                    video + '+' + audio, video]
+        return [video + '+ba', combined, video]
+    formats = choices(constraint)
+    if constraint:
+        formats.extend(choices('[height=?0]'))
+    selector = '/'.join(formats)
+    if CLOUD:
+        selector = re.sub(r'\b(bv|ba|b)\b', r'\1[protocol~="^(https?|m3u8_native|http_dash_segments)$"]', selector)
+    return selector
+
 
 def worker():
     from yt_dlp import YoutubeDL
@@ -331,13 +402,13 @@ def worker():
     # Run the same format selection for both paths. Simulation stops before writing media.
     options=dict(simulate=preview,noplaylist=True,playlist_items='1',quiet=True,logger=Logger(),
         proxy='',cachedir=False,socket_timeout=20,retries=2,fragment_retries=2,
-        outtmpl='clip.%(ext)s',progress_hooks=[progress],js_runtimes={'node':{}},
-        format=f'bv{constraint}+ba/b{constraint}/bv{constraint}'+
-               ('/bv[height=?0]+ba/b[height=?0]/bv[height=?0]' if constraint else ''),
+        outtmpl='clip.%(ext)s',progress_hooks=[progress],js_runtimes={'deno':{}, 'node':{}},
         format_sort=['res','vcodec:h264','acodec:aac'],merge_output_format='mp4/mkv',
         match_filter=lambda info,**kw: 'Live videos are unsupported' if info.get('is_live') else None)
     options.update(hls_prefer_native=True,skip_unavailable_fragments=False,
                    concurrent_fragment_downloads=3,allow_unplayable_formats=False)
+    youtube = urlsplit(data['url']).hostname in ('youtube.com', 'm.youtube.com', 'www.youtube.com', 'youtu.be', 'www.youtu.be')
+    options['format'] = video_format(constraint, youtube)
     if CLOUD:
         # Native HTTP, HLS and DASH only; no external network download subprocesses.
         options.update(max_filesize=CLOUD_MAX_BYTES, concurrent_fragment_downloads=1,
@@ -345,8 +416,6 @@ def worker():
                        postprocessor_args={'ffmpeg_i': ['-protocol_whitelist','file,pipe']})
         if os.environ.get('REELDROP_MEDIA_TOOLS'):
             options['ffmpeg_location'] = os.environ['REELDROP_MEDIA_TOOLS']
-        # Apply the protocol constraint to every format selector, including combined formats.
-        options['format'] = re.sub(r'\b(bv|ba|b)\b', r'\1[protocol~="^(https?|m3u8_native|http_dash_segments)$"]', options['format'])
     original=data['url']
     selected=data.get('_selected')
     provider=discovery.platform(original)
@@ -388,6 +457,10 @@ def worker():
             if preview:
                 basic=public_youtube_details(dl,original)
                 if basic:
+                    issue = youtube_issue(str(error))
+                    if issue:
+                        basic['code'], basic['reason'] = issue
+                        basic['verification'] = issue[0] == 'youtube_verification'
                     emit(info=basic)
                     return
             message=str(error).lower()
@@ -487,6 +560,53 @@ def worker_error_detail(raw, returncode):
     # Source URLs can include signed parameters. Never return them in errors.
     return re.sub(r'https?://[^\s]+', '[link]', detail, flags=re.I)[:320]
 
+ORIGINALS = Path.home() / '.config' / 'reeldrop' / 'originals.json'
+
+
+def youtube_id(url):
+    parts = urlsplit(url)
+    if parts.hostname not in ('youtube.com', 'www.youtube.com', 'm.youtube.com'):
+        return None
+    if parts.path == '/watch':
+        value = parse_qs(parts.query).get('v', [''])[0]
+        return value if re.fullmatch(r'[a-zA-Z0-9_-]{11}', value) else None
+    match = re.fullmatch(r'/(?:shorts|embed)/([a-zA-Z0-9_-]{11})/?', parts.path)
+    return match[1] if match else None
+
+
+def creator_original(url):
+    # Only the server owner can associate a video with an original file.
+    video_id = youtube_id(url)
+    if not video_id:
+        return None
+    try:
+        with ORIGINALS.open(encoding='utf-8-sig') as stream:
+            raw = stream.read(1048577)
+        if len(raw) > 1048576:
+            raise ValueError
+        entries = json.loads(raw)
+        if not isinstance(entries, dict):
+            raise ValueError
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError):
+        raise ValueError('Cannot read the creator file list. Check originals.json.') from None
+    if video_id not in entries:
+        return None
+    target = entries[video_id]
+    try:
+        if not isinstance(target, str) or not target.startswith('https://'):
+            raise ValueError
+        parts = urlsplit(target)
+        if (parts.fragment or parts.port not in (None, 443) or
+                not parts.path.lower().endswith(('.mp4', '.webm', '.mov', '.mkv')) or
+                not host_matches(parts.hostname, CLOUD_HOSTS) or validate(target, entry=True) != target):
+            raise ValueError
+    except ValueError:
+        raise ValueError('The creator file needs a direct HTTPS video URL on an explicitly approved host.') from None
+    return target
+
+
 def download(data,send):
     if not isinstance(data,dict):
         raise ValueError('Expected a video link and quality.')
@@ -508,6 +628,10 @@ def download(data,send):
         data['_selected']=entry[2]
         data['url']=validate(entry[2]['url'])
         data['scan']=False
+    original = None if local or data.get('source') else creator_original(data['url'])
+    if original:
+        data = dict(data, url=original, scan=False)
+        send(dict(status='Using the creator-provided original file.'))
     key = details_key(data)
     preview = data.get('preview') is True
     metadata = None
@@ -551,6 +675,9 @@ def download(data,send):
                             if 'sources' in update:
                                 send(dict(choices=list_sources(data['url'],update['sources'])))
                                 return
+                            if original and ('info' in update or 'metadata' in update):
+                                record = update.get('info') or update.get('metadata')
+                                record['platform'] = 'Creator original'
                             if 'metadata' in update:
                                 metadata = update['metadata']
                                 continue
@@ -567,6 +694,12 @@ def download(data,send):
                 if CLOUD:
                     print('ReelDrop worker: '+detail,file=sys.stderr,flush=True)
                 log=detail.lower()
+                if original:
+                    raise ValueError('The creator file could not be downloaded. Check the file link, size and access permissions.')
+                issue = youtube_issue(log) if youtube_id(data['url']) else None
+                if issue:
+                    send({'error': issue[1], 'code': issue[0]})
+                    return
                 if 'winerror 10013' in log: raise ValueError('Windows blocked the outbound connection (10013). If using a restricted preview, launch Start.cmd from File Explorer on your PC and retry.')
                 if 'private network' in log: raise ValueError('Only public links are supported.')
                 if 'format is not available' in log: raise ValueError('This resolution is unavailable. Try Best available.')

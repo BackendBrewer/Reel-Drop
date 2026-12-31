@@ -228,6 +228,25 @@ function showChoices(choices) {
   if (choices.length === 1) source.selectedIndex = 1;
   setStatus(choices.length === 1 ? 'Source ready. Check the details or download.' : 'Choose a source before downloading.');
 }
+function youtubeHelp() {
+  const message = element('p', 'For your own uploads, open YouTube Studio, choose Content, then select Download from the video menu.');
+  const studio = element('a', 'Open YouTube Studio', 'secondary');
+  studio.href = 'https://studio.youtube.com/';
+  studio.target = '_blank';
+  studio.rel = 'noopener noreferrer';
+  const useFile = element('button', 'Use a creator file link', 'secondary');
+  useFile.type = 'button';
+  useFile.addEventListener('click', () => {
+    clearChoices();
+    clearDetails();
+    setStatus('Paste the original video file link shared by the creator, then select Download video.' +
+      (CLOUD_MODE ? ' Its host must be approved by the server.' : ''));
+    input.focus();
+    input.select();
+  });
+  statusBox.append(message, studio, useFile);
+}
+
 function showDetails(info) {
   const text = element('div');
   summary.replaceChildren();
@@ -249,6 +268,10 @@ function showDetails(info) {
   }
   summary.append(text);
   setStatus();
+  if (info.reason || info.verification) {
+    setStatus(info.reason || 'YouTube requested sign-in or verification.', 'error');
+    if (info.verification || ['youtube_login', 'youtube_age', 'youtube_private'].includes(info.code)) youtubeHelp();
+  }
 }
 function showScanError(error, scan) {
   setStatus(error, 'error');
@@ -355,6 +378,7 @@ async function prepare(url, preview = false, scan = false) {
       if (event.error) {
         if (event.error.includes('Selection expired')) clearChoices();
         showScanError(event.error, pageScan);
+        if (['youtube_verification', 'youtube_login', 'youtube_age', 'youtube_private'].includes(event.code)) youtubeHelp();
         return;
       }
       if (event.choices) { showChoices(event.choices); return; }
