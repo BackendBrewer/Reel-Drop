@@ -7,7 +7,7 @@ import unittest
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 import app
 from cloud_media_tool import guarded_args
@@ -248,6 +248,33 @@ class CloudTests(unittest.TestCase):
         self.assertIn('-protocol_whitelist',args)
         with self.assertRaises(ValueError): guarded_args('ffmpeg',['-i','https://example.com/a.mp4','clip.mp4'])
         with self.assertRaises(ValueError): guarded_args('ffprobe',['/etc/passwd'])
+
+    def test_linkedin_share_links(self):
+        short = 'https://lnkd.in/p/dajNrE45'
+        full = 'https://www.linkedin.com/feed/update/urn:li:activity:1234567890123456789/'
+        client = MagicMock()
+        response = client.urlopen.return_value.__enter__.return_value
+        response.url = full
+        with self.assertRaisesRegex(ValueError, 'approved cloud host list'):
+            app.validate(short, entry=True)
+        with patch.object(app, 'CLOUD_PLATFORMS', ('linkedin',)):
+            self.assertEqual(app.validate(short, entry=True), short)
+            self.assertEqual(app.resolve_linkedin_share(client, short), full)
+            self.assertEqual(app.discovery.platform(full), 'LinkedIn')
+            client.urlopen.assert_called_once_with(short)
+            self.assertEqual(app.resolve_linkedin_share(client, full), full)
+            client.urlopen.assert_called_once()
+            self.assertTrue(app.allowed_host('media.licdn.com'))
+            self.assertFalse(app.allowed_host('media.licdn.com', entry=True))
+            self.assertFalse(app.allowed_host('lnkd.in.evil.example'))
+            for target in ('https://www.linkedin.com/authwall', 'https://video.example.com/file.mp4',
+                           'https://lnkd.in/p/another', 'https://127.0.0.1/private'):
+                response.url = target
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'LinkedIn'):
+                    app.resolve_linkedin_share(client, short)
+            client.urlopen.side_effect = OSError('fixture failure')
+            with self.assertRaisesRegex(ValueError, 'LinkedIn'):
+                app.resolve_linkedin_share(client, short)
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

@@ -375,6 +375,22 @@ def video_format(constraint, youtube=False):
     return selector
 
 
+def resolve_linkedin_share(dl, url):
+    """Resolve a LinkedIn share link before choosing the video extractor."""
+    if urlsplit(url).hostname not in ('lnkd.in', 'www.lnkd.in'):
+        return url
+    from yt_dlp.networking.exceptions import RequestError
+    from yt_dlp.extractor.linkedin import LinkedInIE
+    try:
+        with dl.urlopen(url) as response:
+            target = validate(response.url, entry=True)
+    except (RequestError, OSError, ValueError):
+        raise ValueError('Could not open the LinkedIn short link. Paste the full public LinkedIn video post URL.') from None
+    if urlsplit(target).hostname not in ('linkedin.com', 'www.linkedin.com') or not LinkedInIE.suitable(target):
+        raise ValueError('This LinkedIn short link does not lead to an accessible video post. Paste the full public LinkedIn video post URL.')
+    return target
+
+
 def worker():
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError
@@ -432,8 +448,6 @@ def worker():
             options['ffmpeg_location'] = os.environ['REELDROP_MEDIA_TOOLS']
     original=data['url']
     selected=data.get('_selected')
-    provider=discovery.platform(original)
-    is_page=provider=='Generic' and not discovery.MEDIA.search(original)
     def emit(**event):
         print(json.dumps(event),flush=True)
     def offer(items):
@@ -450,6 +464,11 @@ def worker():
     if selected:
         options['http_headers']={'Referer':referer(selected['page'],original)}
     with YoutubeDL(options) as dl:
+        if not selected and urlsplit(original).hostname in ('lnkd.in', 'www.lnkd.in'):
+            emit(status='Opening the LinkedIn share link.')
+            original=resolve_linkedin_share(dl,original)
+        provider=discovery.platform(original)
+        is_page=provider=='Generic' and not discovery.MEDIA.search(original)
         items=[]
         scan=data.get('scan') is True
         if is_page and not selected:

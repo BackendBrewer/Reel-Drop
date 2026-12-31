@@ -52,6 +52,8 @@ To run the original Windows downloader, leave `REELDROP_CLOUD` unset and continu
 
 ## Uppcoder Spark preview
 
+LinkedIn public video posts support full `linkedin.com` URLs and `lnkd.in` short share links. The `linkedin` profile (or `all`) must be enabled. A short share URL must resolve to a LinkedIn video post; a login wall, unrelated destination, or unavailable post is not accepted.
+
 For the Python development environment, the observed `/app/` route forwards to port 8000. Set `PORT=8000`, the exact backend hostname (no scheme or path), and the Vercel frontend origin. Vercel's `REELDROP_API_URL` includes `/app`, while `REELDROP_PUBLIC_HOST` does not. Keep the access key outside the repository and the guarded FFmpeg/FFprobe wrappers outside the Pixi binary directory. Launch the backend with the `python-dev` Pixi environment. If using the YouTube profile on a permitted workload, a supported Node.js runtime must also be available in that environment. The bundled samples need no external network access.
 
 Ask Uppcoder to confirm this authorized-video processing workload is permitted under its free plan, and ask for the supported persistent startup method for a bare Python app before enabling external platform profiles. Do not run an anonymous downloader, relay or workaround to the account's resource limits. A manual background process is not guaranteed to survive container restarts. Profiles default to disabled; keep them disabled until the host has confirmed your intended use.

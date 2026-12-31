@@ -63,7 +63,7 @@ PLATFORM_HOSTS = {
         ('public.api.bsky.app','video.bsky.app','cdn.bsky.app'),
     ),
     'linkedin': (
-        ('linkedin.com','www.linkedin.com'),
+        ('linkedin.com','www.linkedin.com','lnkd.in','www.lnkd.in'),
         ('licdn.com','*.licdn.com'),
     ),
     'telegram': (

@@ -485,7 +485,7 @@ const platformTips = {
   Rumble: 'Copy a single public video page.',
   Bilibili: 'Copy a video page or its b23.tv short link.',
   Bluesky: 'Copy the link to a public post containing a video.',
-  LinkedIn: 'Use a public post that plays without signing in.',
+  LinkedIn: 'Copy the link to a public video post. Full linkedin.com post URLs and lnkd.in share links are accepted; the post must be accessible without signing in.',
   Telegram: 'Copy the t.me link to one public channel post.',
   VK: 'Use a public video page on VK or VK Video.'
 };
