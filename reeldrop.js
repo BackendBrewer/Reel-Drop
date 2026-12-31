@@ -2,6 +2,7 @@
 
 const API_BASE = /* REELDROP_API_BASE */ '';
 const CLOUD_MODE = Boolean(API_BASE);
+const YOUTUBE_MAINTENANCE = true;
 const $ = (selector) => document.querySelector(selector);
 const form = $('#downloadForm');
 const input = $('#videoUrl');
@@ -228,25 +229,6 @@ function showChoices(choices) {
   if (choices.length === 1) source.selectedIndex = 1;
   setStatus(choices.length === 1 ? 'Source ready. Check the details or download.' : 'Choose a source before downloading.');
 }
-function youtubeHelp() {
-  const message = element('p', 'For your own uploads, open YouTube Studio, choose Content, then select Download from the video menu.');
-  const studio = element('a', 'Open YouTube Studio', 'secondary');
-  studio.href = 'https://studio.youtube.com/';
-  studio.target = '_blank';
-  studio.rel = 'noopener noreferrer';
-  const useFile = element('button', 'Use a creator file link', 'secondary');
-  useFile.type = 'button';
-  useFile.addEventListener('click', () => {
-    clearChoices();
-    clearDetails();
-    setStatus('Paste the original video file link shared by the creator, then select Download video.' +
-      (CLOUD_MODE ? ' Its host must be approved by the server.' : ''));
-    input.focus();
-    input.select();
-  });
-  statusBox.append(message, studio, useFile);
-}
-
 function showDetails(info) {
   const text = element('div');
   summary.replaceChildren();
@@ -270,7 +252,6 @@ function showDetails(info) {
   setStatus();
   if (info.reason || info.verification) {
     setStatus(info.reason || 'YouTube requested sign-in or verification.', 'error');
-    if (info.verification || ['youtube_login', 'youtube_age', 'youtube_private'].includes(info.code)) youtubeHelp();
   }
 }
 function showScanError(error, scan) {
@@ -347,8 +328,35 @@ async function* readEvents(response) {
     reader.releaseLock();
   }
 }
+function isYouTubeLink(value) {
+  let candidate = value.trim().replace(/^["'\u201c]|["'\u201d]$/g, '').trim();
+  const markdown = candidate.match(/^\[[^\]]*\]\((https?:\/\/\S+)\)$/i);
+  if (markdown) candidate = markdown[1];
+  else if (/\s|^[<(]/.test(candidate)) {
+    const links = candidate.match(/https?:\/\/[^\s<>"']+/gi) || [];
+    if (links.length !== 1) return false;
+    candidate = links[0];
+  }
+  if (candidate.startsWith('//')) candidate = 'https:' + candidate;
+  else if (!/^[a-z][a-z\d+.-]*:/i.test(candidate)) candidate = 'https://' + candidate;
+  try {
+    const url = new URL(candidate);
+    if (!['http:', 'https:'].includes(url.protocol)) return false;
+    const host = url.hostname.toLowerCase().replace(/\.$/, '');
+    return ['youtube.com', 'youtu.be', 'youtube-nocookie.com']
+      .some(domain => host === domain || host.endsWith('.' + domain));
+  } catch {
+    return false;
+  }
+}
+function showPlatformMaintenance(url) {
+  if (!YOUTUBE_MAINTENANCE || !isYouTubeLink(url)) return false;
+  setStatus("YouTube is temporarily unavailable while we're working on improvements. Please use another supported platform for now.", 'maintenance');
+  return true;
+}
 async function prepare(url, preview = false, scan = false) {
   if (busy) return;
+  if (showPlatformMaintenance(url)) return;
   if (!picker.hidden && !source.value && !scan) {
     setStatus('Choose a video first.');
     source.focus();
@@ -378,7 +386,6 @@ async function prepare(url, preview = false, scan = false) {
       if (event.error) {
         if (event.error.includes('Selection expired')) clearChoices();
         showScanError(event.error, pageScan);
-        if (['youtube_verification', 'youtube_login', 'youtube_age', 'youtube_private'].includes(event.code)) youtubeHelp();
         return;
       }
       if (event.choices) { showChoices(event.choices); return; }
@@ -395,9 +402,16 @@ async function prepare(url, preview = false, scan = false) {
     if (!picker.hidden && !source.value) source.focus();
   }
 }
-function resetInput() { clearChoices(); clearDetails(); }
+function resetInput() {
+  clearChoices();
+  clearDetails();
+  showPlatformMaintenance(input.value);
+}
 input.addEventListener('input', resetInput);
-quality.addEventListener('change', clearDetails);
+quality.addEventListener('change', () => {
+  clearDetails();
+  showPlatformMaintenance(input.value);
+});
 source.addEventListener('change', () => { clearDetails(); if (source.value) prepare(input.value.trim(), true); });
 form.addEventListener('submit', (event) => { event.preventDefault(); prepare(input.value.trim()); });
 $('#details').addEventListener('click', () => { if (input.reportValidity()) prepare(input.value.trim(), true); });
@@ -475,7 +489,10 @@ function platformGuide(selected) {
   showModal('Platform guide');
   const select = element('select');
   select.setAttribute('aria-label', 'Platform');
-  for (const name of Object.keys(platformTips)) select.add(new Option(name, name));
+  const available = Object.keys(platformTips)
+    .filter(name => !YOUTUBE_MAINTENANCE || name !== 'YouTube');
+  for (const name of available) select.add(new Option(name, name));
+  selected = available.includes(selected) ? selected : available[0];
   select.value = selected;
   const tip = element('p', platformTips[selected]);
   select.onchange = () => { tip.textContent = platformTips[select.value]; };
@@ -487,7 +504,8 @@ function platformGuide(selected) {
 document.querySelectorAll('[data-platform]').forEach(button => {
   button.onclick = () => platformGuide(button.dataset.platform);
 });
-$('#allPlatforms').onclick = () => platformGuide('YouTube');
+$('[data-platform="YouTube"]').hidden = YOUTUBE_MAINTENANCE;
+$('#allPlatforms').onclick = () => platformGuide();
 
 const pages = {
   About: ['ReelDrop helps you inspect and save videos you own or have permission to download. You can check file details, choose a resolution or look for clips embedded in a page.'],
